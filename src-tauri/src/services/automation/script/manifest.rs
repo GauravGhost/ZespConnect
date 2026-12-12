@@ -296,7 +296,7 @@ mod tests {
             &format!(r#""params":[{params},{params}]"#),
         );
         let error = parse(&json).unwrap_err().to_string();
-        assert!(error.contains("a"), "{error}");
+        assert_eq!(error, r#"Duplicate param key "a""#);
     }
 
     #[test]
