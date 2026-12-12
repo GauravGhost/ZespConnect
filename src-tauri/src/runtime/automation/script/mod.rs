@@ -12,5 +12,7 @@
 )]
 
 pub mod engine;
+pub mod files;
 pub mod host;
+pub mod library;
 pub mod stop;

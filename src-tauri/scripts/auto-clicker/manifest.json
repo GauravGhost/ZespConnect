@@ -1,0 +1,13 @@
+{
+  "name": "auto-clicker",
+  "title": "Auto clicker",
+  "description": "Taps one spot again and again, until stopped or for a set number of taps.",
+  "version": "1.0.0",
+  "permissions": ["input"],
+  "resumable": true,
+  "params": [
+    { "key": "point", "label": "Where to tap", "type": "point", "default": [540, 1200], "min": null, "max": null },
+    { "key": "intervalMs", "label": "Delay between taps (ms)", "type": "number", "default": 100, "min": 16, "max": 60000 },
+    { "key": "count", "label": "Number of taps (0 = until stopped)", "type": "number", "default": 0, "min": 0, "max": null }
+  ]
+}

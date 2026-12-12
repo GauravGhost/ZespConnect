@@ -247,57 +247,17 @@ fn thrown(value: JsValue) -> ScriptError {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::RefCell;
-    use std::collections::{HashMap, VecDeque};
     use std::thread;
     use std::time::Duration;
 
     use serde_json::json;
 
     use super::*;
+    use crate::runtime::automation::script::host::fake::FakeHost;
 
     const MEMORY_BYTES: usize = 64 << 20;
     const STOP_AFTER: Duration = Duration::from_millis(50);
     const STOP_WITHIN: Duration = Duration::from_millis(200);
-
-    #[derive(Default)]
-    struct FakeHost {
-        calls: RefCell<Vec<(String, Value)>>,
-        replies: RefCell<VecDeque<Result<String, ActError>>>,
-        logs: RefCell<Vec<String>>,
-        store: RefCell<HashMap<String, Value>>,
-    }
-
-    impl FakeHost {
-        fn replying(reply: Result<String, ActError>) -> Self {
-            let host = FakeHost::default();
-            host.replies.borrow_mut().push_back(reply);
-            host
-        }
-    }
-
-    impl ScriptHost for FakeHost {
-        fn call(&self, op: &str, args: Value) -> Result<String, ActError> {
-            self.calls.borrow_mut().push((op.to_string(), args));
-            self.replies
-                .borrow_mut()
-                .pop_front()
-                .unwrap_or_else(|| Ok("ok".into()))
-        }
-
-        fn log(&self, line: &str) {
-            self.logs.borrow_mut().push(line.to_string());
-        }
-
-        fn store_get(&self, key: &str) -> Option<Value> {
-            self.store.borrow().get(key).cloned()
-        }
-
-        fn store_set(&self, key: &str, value: Value) -> Result<(), String> {
-            self.store.borrow_mut().insert(key.to_string(), value);
-            Ok(())
-        }
-    }
 
     fn job<'a>(source: &'a str, host: &Rc<FakeHost>) -> ScriptJob<'a> {
         ScriptJob {
