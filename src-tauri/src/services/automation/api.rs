@@ -74,7 +74,6 @@ impl ActError {
             "not_found" => ActError::NotFound { reason, closest },
             "stale_ref" => ActError::StaleRef { reason, closest },
             "device_gone" => ActError::DeviceGone { reason },
-
             "locked" => ActError::Locked { reason },
             "guarded" => ActError::Guarded { reason },
             "timeout" => ActError::Timeout { reason },

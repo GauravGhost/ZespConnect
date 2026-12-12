@@ -1,6 +1,8 @@
 //! What a running script can reach outside the engine.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::future::Future;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::{json, Value};
@@ -15,6 +17,10 @@ use crate::services::automation::script::permission::{permission_for, Permission
 use crate::services::automation::script::rate::RateLimiter;
 
 const AUDIT_RESULT_CHARS: usize = 500;
+const TAP_BURST_OP: &str = "tap_burst";
+const TYPE_OP: &str = "type";
+const WATCH_OP: &str = "watch";
+const UNWATCH_OP: &str = "unwatch";
 const STOPPED_REASON: &str = "stopped";
 
 pub trait ScriptHost {
@@ -49,6 +55,7 @@ pub struct AppScriptHost {
     store: RefCell<Store>,
     audit: RefCell<RotatingFile>,
     audit_failure_logged: Cell<bool>,
+    watchers: RefCell<WatcherNames>,
     last_error: RefCell<Option<ActError>>,
     on_log: Box<dyn Fn(String)>,
     on_action: Box<dyn Fn()>,
@@ -65,6 +72,7 @@ impl AppScriptHost {
             store: RefCell::new(parts.store),
             audit: RefCell::new(parts.audit),
             audit_failure_logged: Cell::new(false),
+            watchers: RefCell::new(WatcherNames::default()),
             last_error: RefCell::new(None),
             on_log: parts.on_log,
             on_action: parts.on_action,
@@ -74,6 +82,12 @@ impl AppScriptHost {
     /// The error the most recent call returned, or `None` if it succeeded.
     pub fn last_error(&self) -> Option<ActError> {
         self.last_error.borrow().clone()
+    }
+
+    /// Names of the watchers this script added and has not removed. The run's owner removes
+    /// them when the run ends.
+    pub fn registered_watchers(&self) -> Vec<String> {
+        self.watchers.borrow().names()
     }
 
     fn execute(&self, op: &str, args: Value) -> Result<String, ActError> {
@@ -86,11 +100,19 @@ impl AppScriptHost {
             )));
         }
         if permission == Permission::Input {
-            self.wait_for_action_slot()?;
+            self.watchers.borrow().check(op, &args)?;
+            self.wait_for_action_slot(action_slots(op, &args))?;
             (self.on_action)();
         }
-        match self.perform_until_stopped(op, args)? {
-            Reply::Text { text } => Ok(text),
+        let reply = until_stopped(
+            &self.stop,
+            perform(&self.app, &self.serial, op, args.clone()),
+        )?;
+        match reply {
+            Reply::Text { text } => {
+                self.watchers.borrow_mut().record(op, &args);
+                Ok(text)
+            }
             Reply::Image { .. } => Err(ActError::invalid(format!(
                 "{op} returns an image, which scripts can't read"
             ))),
@@ -102,8 +124,8 @@ impl AppScriptHost {
         }
     }
 
-    fn wait_for_action_slot(&self) -> Result<(), ActError> {
-        let delay = self.limiter.borrow_mut().delay(Instant::now());
+    fn wait_for_action_slot(&self, slots: u32) -> Result<(), ActError> {
+        let delay = self.limiter.borrow_mut().delay_for(Instant::now(), slots);
         if self.stop.sleep(delay) {
             Ok(())
         } else {
@@ -111,16 +133,7 @@ impl AppScriptHost {
         }
     }
 
-    fn perform_until_stopped(&self, op: &str, args: Value) -> Result<Reply, ActError> {
-        tauri::async_runtime::handle().block_on(async {
-            tokio::select! {
-                reply = perform(&self.app, &self.serial, op, args) => reply,
-                () = self.stop.stopped() => Err(ActError::failed(STOPPED_REASON)),
-            }
-        })
-    }
-
-    fn audit_call(&self, op: &str, args: Value, outcome: &Result<String, ActError>) {
+    fn audit_call(&self, op: &str, args: &Value, outcome: &Result<String, ActError>) {
         let (ok, result) = match outcome {
             Ok(text) => (true, text.clone()),
             Err(error) => (false, error.to_string()),
@@ -128,7 +141,7 @@ impl AppScriptHost {
         let line = json!({
             "t": unix_millis(),
             "op": op,
-            "args": args,
+            "args": audit_args(op, args),
             "ok": ok,
             "result": truncate_chars(&result, AUDIT_RESULT_CHARS),
         });
@@ -147,7 +160,7 @@ impl AppScriptHost {
 impl ScriptHost for AppScriptHost {
     fn call(&self, op: &str, args: Value) -> Result<String, ActError> {
         let outcome = self.execute(op, args.clone());
-        self.audit_call(op, args, &outcome);
+        self.audit_call(op, &args, &outcome);
         *self.last_error.borrow_mut() = outcome.as_ref().err().cloned();
         outcome
     }
@@ -168,6 +181,82 @@ impl ScriptHost for AppScriptHost {
     }
 }
 
+/// Runs `future` to completion on the app's runtime, or gives up with a failure as soon as the
+/// run is stopped.
+fn until_stopped<T, F>(stop: &StopToken, future: F) -> Result<T, ActError>
+where
+    F: Future<Output = Result<T, ActError>>,
+{
+    tauri::async_runtime::handle().block_on(async {
+        tokio::select! {
+            result = future => result,
+            () = stop.stopped() => Err(ActError::failed(STOPPED_REASON)),
+        }
+    })
+}
+
+/// How many operations an input call counts as for the rate limit.
+fn action_slots(op: &str, args: &Value) -> u32 {
+    if op != TAP_BURST_OP {
+        return 1;
+    }
+    let count = args.get("count").and_then(Value::as_u64).unwrap_or(1);
+    u32::try_from(count).unwrap_or(u32::MAX).max(1)
+}
+
+/// The args as the audit log keeps them: typed text may be a password, so only its length is kept.
+fn audit_args(op: &str, args: &Value) -> Value {
+    let mut audited = args.clone();
+    if op == TYPE_OP {
+        if let Some(fields) = audited.as_object_mut() {
+            if let Some(text) = fields.get("text").and_then(Value::as_str) {
+                let chars = text.chars().count();
+                fields.insert("text".into(), json!({"redacted": true, "chars": chars}));
+            }
+        }
+    }
+    audited
+}
+
+/// The watchers a script added. Watchers are shared per phone, so a script may only remove its
+/// own.
+#[derive(Default)]
+struct WatcherNames(HashSet<String>);
+
+impl WatcherNames {
+    fn check(&self, op: &str, args: &Value) -> Result<(), ActError> {
+        let Some(name) = watcher_name(op, UNWATCH_OP, args) else {
+            return Ok(());
+        };
+        if self.0.contains(name) {
+            return Ok(());
+        }
+        Err(ActError::invalid(format!(
+            "This script did not add a watcher named {name}"
+        )))
+    }
+
+    /// Notes the effect of a call that succeeded.
+    fn record(&mut self, op: &str, args: &Value) {
+        if let Some(name) = watcher_name(op, WATCH_OP, args) {
+            self.0.insert(name.to_string());
+        } else if let Some(name) = watcher_name(op, UNWATCH_OP, args) {
+            self.0.remove(name);
+        }
+    }
+
+    fn names(&self) -> Vec<String> {
+        self.0.iter().cloned().collect()
+    }
+}
+
+fn watcher_name<'a>(op: &str, expected_op: &str, args: &'a Value) -> Option<&'a str> {
+    if op != expected_op {
+        return None;
+    }
+    args.get("name").and_then(Value::as_str)
+}
+
 fn unix_millis() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -180,12 +269,77 @@ fn truncate_chars(text: &str, max_chars: usize) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::truncate_chars;
+    use std::thread;
+    use std::time::Duration;
+
+    use super::*;
+
+    const STOP_AFTER: Duration = Duration::from_millis(50);
+    const STOP_WITHIN: Duration = Duration::from_millis(200);
 
     #[test]
     fn truncation_keeps_whole_characters() {
         assert_eq!(truncate_chars("aéb", 2), "aé");
         assert_eq!(truncate_chars("ab", 5), "ab");
+    }
+
+    #[test]
+    fn typed_text_is_redacted_from_the_audit() {
+        assert_eq!(
+            audit_args("type", &json!({"text": "hunter2", "target": "@e1"})),
+            json!({"text": {"redacted": true, "chars": 7}, "target": "@e1"})
+        );
+        assert_eq!(
+            audit_args("tap", &json!({"text": "Like"})),
+            json!({"text": "Like"})
+        );
+    }
+
+    #[test]
+    fn a_burst_counts_one_slot_per_tap() {
+        assert_eq!(action_slots("tap_burst", &json!({"count": 8})), 8);
+        assert_eq!(action_slots("tap_burst", &json!({"count": 0})), 1);
+        assert_eq!(action_slots("tap", &json!({"count": 8})), 1);
+    }
+
+    #[test]
+    fn a_script_removes_only_watchers_it_added() {
+        let mut watchers = WatcherNames::default();
+        let unwatch = json!({"name": "popup"});
+        let error = watchers.check("unwatch", &unwatch).unwrap_err();
+        assert_eq!(
+            error,
+            ActError::invalid("This script did not add a watcher named popup")
+        );
+
+        watchers.record("watch", &json!({"name": "popup"}));
+        assert_eq!(watchers.names(), vec!["popup".to_string()]);
+        assert!(watchers.check("unwatch", &unwatch).is_ok());
+
+        watchers.record("unwatch", &unwatch);
+        assert!(watchers.names().is_empty());
+        assert!(watchers.check("unwatch", &unwatch).is_err());
+    }
+
+    #[test]
+    fn stop_ends_a_pending_operation() {
+        let stop = StopToken::default();
+        let runner = thread::spawn({
+            let stop = stop.clone();
+            move || {
+                until_stopped(&stop, async {
+                    tokio::time::sleep(Duration::from_secs(10)).await;
+                    Ok(())
+                })
+            }
+        });
+        thread::sleep(STOP_AFTER);
+        let stopped_at = Instant::now();
+        stop.stop();
+        let outcome = runner.join().expect("the thread finishes");
+
+        assert_eq!(outcome, Err(ActError::failed("stopped")));
+        assert!(stopped_at.elapsed() < STOP_WITHIN);
     }
 }
 
