@@ -267,6 +267,7 @@ pub fn run() {
                 }
             }
             tauri::RunEvent::Exit => {
+                runtime::automation::script::runs::exit(app);
                 clear_preview_cache(app);
                 runtime::automation::api_server::stop(app);
             }

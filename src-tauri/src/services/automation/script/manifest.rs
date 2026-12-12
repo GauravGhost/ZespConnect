@@ -13,6 +13,8 @@ use crate::services::automation::watchers::Watcher;
 const MAX_NAME_LENGTH: usize = 64;
 const MEMORY_MB_RANGE: RangeInclusive<u32> = 8..=512;
 const ACTIONS_PER_MINUTE_RANGE: RangeInclusive<u32> = 1..=6000;
+const WATCHERS_NEED_INPUT: &str =
+    "Watchers tap the phone, so the manifest must declare the input permission";
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -95,6 +97,13 @@ impl Manifest {
         validate_name(&self.name)?;
         self.validate_param_keys()?;
         self.limits.validate()?;
+        self.validate_watchers()
+    }
+
+    fn validate_watchers(&self) -> Result<()> {
+        if !self.watchers.is_empty() && !self.permissions.contains(&Permission::Input) {
+            return Err(AppError::Invalid(WATCHERS_NEED_INPUT.into()));
+        }
         self.watchers.iter().try_for_each(Watcher::validate)
     }
 
@@ -301,8 +310,22 @@ mod tests {
 
     #[test]
     fn rejects_invalid_watchers() {
-        let json = manifest_with(r#","watchers":[{"name":"w","when":{"textMatches":"("}}]"#);
-        assert!(parse(&json).is_err());
+        let json = manifest_with(r#","watchers":[{"name":"w","when":{"textMatches":"("}}]"#)
+            .replace(r#""permissions":[]"#, r#""permissions":["input"]"#);
+        let error = parse(&json).unwrap_err().to_string();
+        assert_ne!(error, WATCHERS_NEED_INPUT);
+    }
+
+    #[test]
+    fn watchers_require_the_input_permission() {
+        let watchers = r#","watchers":[{"name":"w","when":{"text":"OK"}}]"#;
+
+        let error = parse(&manifest_with(watchers)).unwrap_err().to_string();
+        assert_eq!(error, WATCHERS_NEED_INPUT);
+
+        let with_input =
+            manifest_with(watchers).replace(r#""permissions":[]"#, r#""permissions":["input"]"#);
+        assert!(parse(&with_input).is_ok());
     }
 
     #[test]

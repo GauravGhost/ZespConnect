@@ -52,6 +52,8 @@ struct Registry {
     pending: Vec<StartRun>,
     /// Records already resumed in this launch, so each resumes at most once.
     resumed: HashSet<(String, String)>,
+    /// The app is quitting: runs end because of that, so their records stay for the next launch.
+    exiting: bool,
 }
 
 struct RunEntry {
@@ -95,6 +97,11 @@ pub fn stop_all(app: &AppHandle) {
     for info in runs(app).stop_all() {
         on_status_changed(app, &info);
     }
+}
+
+/// Stops every run as the app quits, keeping the resume records for the next launch.
+pub fn exit(app: &AppHandle) {
+    runs(app).begin_exit();
 }
 
 /// Newest first.
@@ -191,7 +198,12 @@ fn launch(app: &AppHandle, request: StartRun, prepared: PreparedRun) -> Result<R
 fn on_status_changed(app: &AppHandle, info: &RunInfo) {
     let _ = app.emit(EVENT_RUN_CHANGED, info);
     hotkeys::sync_kill_switch(app);
-    crate::tray::sync(app);
+    // Rebuilding the tray menu blocks on the main thread, and status changes also come from
+    // tokio workers and script threads; queued there, nothing waits on it.
+    let handle = app.clone();
+    if let Err(error) = app.run_on_main_thread(move || crate::tray::sync(&handle)) {
+        eprintln!("tray menu could not be updated: {error}");
+    }
 }
 
 impl Runs {
@@ -290,6 +302,16 @@ impl Runs {
             .collect()
     }
 
+    fn begin_exit(&self) -> Vec<RunInfo> {
+        let mut registry = self.lock();
+        registry.exiting = true;
+        registry
+            .entries
+            .iter_mut()
+            .filter_map(RunEntry::request_stop)
+            .collect()
+    }
+
     fn finish(&self, id: &str, end: RunEnd, keep_record: bool) -> Option<RunInfo> {
         let mut registry = self.lock();
         let entry = registry.entry_mut(id).ok()?;
@@ -297,13 +319,22 @@ impl Runs {
         entry.info.error = end.error;
         entry.info.ended_at = Some(unix_now_millis());
         let info = entry.info.clone();
-        if keep_record {
-            registry.queue_resume(&info.serial);
-        } else if registry.forget_record(&info.serial) {
-            self.save_records(&registry.records);
-        }
+        self.settle_record(&mut registry, &info.serial, keep_record);
         prune_finished(&mut registry.entries);
         Some(info)
+    }
+
+    /// Queues or drops the phone's resume record once its run ended. While the app quits, the
+    /// record and `active.json` stay as they are for the next launch.
+    fn settle_record(&self, registry: &mut Registry, serial: &str, keep_record: bool) {
+        if registry.exiting {
+            return;
+        }
+        if keep_record {
+            registry.queue_resume(serial);
+        } else if registry.forget_record(serial) {
+            self.save_records(&registry.records);
+        }
     }
 
     /// Drops the phone's resume record, waiting or not.
@@ -673,6 +704,23 @@ mod tests {
             .unwrap();
 
         assert!(saved_records(&runs).is_empty());
+    }
+
+    #[test]
+    fn quitting_stops_runs_and_keeps_their_records() {
+        let runs = temp_runs();
+        let id = begin_resumable(&runs, "phone");
+
+        let stopping = runs.begin_exit();
+        let stopped = RunEnd {
+            status: RunStatus::Stopped,
+            error: None,
+        };
+        runs.finish(&id, stopped, false);
+
+        assert_eq!(stopping.len(), 1);
+        assert_eq!(stopping[0].status, RunStatus::Stopping);
+        assert_eq!(saved_records(&runs), [request("farm", "phone")]);
     }
 
     #[test]
