@@ -14,6 +14,7 @@ import {
   useScriptFolderActions,
   useScripts,
   useStopAllRuns,
+  useStoppingRunIds,
   useStopRun,
 } from "../hooks";
 import { isActive } from "../runs";
@@ -29,6 +30,7 @@ export function AutomationPanel() {
   const { data: runs } = useRuns();
   const folder = useScriptFolderActions();
   const stopRun = useStopRun();
+  const stoppingIds = useStoppingRunIds();
   const stopAll = useStopAllRuns();
 
   const [selectedName, setSelectedName] = useState<string | null>(null);
@@ -78,7 +80,7 @@ export function AutomationPanel() {
               <ActiveRunCard
                 key={run.id}
                 run={run}
-                stopping={stopRun.isPending}
+                stopping={stoppingIds.includes(run.id)}
                 onStop={() => stopRun.mutate(run.id)}
               />
             ))}

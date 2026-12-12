@@ -1,4 +1,4 @@
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useMutationState, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -7,9 +7,11 @@ import { events } from "@/lib/events";
 import { errorMessage, ipc } from "@/lib/ipc";
 import type { RunInfo, RunLogLine, ScriptSummary, StartRun } from "@/types";
 import { appendLines, mergeStored } from "./runLog";
+import { applyRunChange } from "./runs";
 
 const SCRIPTS_KEY = ["automation-scripts"];
 const RUNS_KEY = ["automation-runs"];
+const STOP_RUN_KEY = ["automation-stop-run"];
 
 export function useScripts() {
   return useQuery({ queryKey: SCRIPTS_KEY, queryFn: ipc.automation.scripts });
@@ -24,18 +26,13 @@ export function useRuns() {
     track(
       events.automationRunChanged((event) => {
         queryClient.setQueryData<RunInfo[]>(RUNS_KEY, (runs = []) =>
-          upsertRun(runs, event.payload),
+          applyRunChange(runs, event.payload),
         );
       }),
     );
   }, []);
 
   return { ...query, data: sortNewestFirst(query.data ?? []) };
-}
-
-function upsertRun(runs: RunInfo[], changed: RunInfo): RunInfo[] {
-  const exists = runs.some((run) => run.id === changed.id);
-  return exists ? runs.map((run) => (run.id === changed.id ? changed : run)) : [...runs, changed];
 }
 
 function sortNewestFirst(runs: RunInfo[]): RunInfo[] {
@@ -108,8 +105,17 @@ export function useStartScript(onStarted: (run: RunInfo) => void) {
 
 export function useStopRun() {
   return useMutation({
+    mutationKey: STOP_RUN_KEY,
     mutationFn: ipc.automation.stop,
     onError: (error) => toast.error(errorMessage(error)),
+  });
+}
+
+/** The ids of the runs whose stop request is still in flight. */
+export function useStoppingRunIds(): string[] {
+  return useMutationState({
+    filters: { mutationKey: STOP_RUN_KEY, status: "pending" },
+    select: (mutation) => mutation.state.variables as string,
   });
 }
 

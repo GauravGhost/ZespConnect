@@ -32,7 +32,7 @@ Unknown fields are rejected.
 | `params`      | yes      | The settings form; may be empty.                                                                           |
 | `resumable`   | no       | Default `false`. See "Store and resume".                                                                   |
 | `limits`      | no       | `memoryMb` (default 64, 8-512), `maxRunMinutes` (default none), `actionsPerMinute` (default 1200, 1-6000). |
-| `watchers`    | no       | Watchers installed for the length of a run.                                                                |
+| `watchers`    | no       | Watchers installed for the length of a run. They tap the phone, so they need the `input` permission.       |
 
 ### Params
 
@@ -40,7 +40,7 @@ Each param is `{ "key", "label", "type", "default", "min", "max" }`. Keys are un
 
 | Type       | Value in `params` | Form input                              |
 | ---------- | ----------------- | --------------------------------------- |
-| `number`   | number            | Text; `min` and `max` are checked       |
+| `number`   | whole number      | Text; `min` and `max` are checked       |
 | `text`     | string            | Text                                    |
 | `boolean`  | true or false     | Switch                                  |
 | `point`    | `[x, y]`          | `540, 1200`; whole numbers of 0 or more |
@@ -72,13 +72,16 @@ A target is a ref such as `"@e5"`, a point `[x, y]` or a selector object such as
 ### Example: the auto clicker
 
 ```js
-// Taps in batches so stop and the action limit stay responsive. `done` is the resume point.
+// Taps in batches so stop and the action limit stay responsive, and so one burst stays well
+// inside the input link's idle timeout. `done` is the resume point.
 const MAX_BATCH = 50;
+const BURST_MS = 5000;
 const { point, intervalMs, count } = params;
+const fullBatch = Math.max(1, Math.min(MAX_BATCH, Math.floor(BURST_MS / intervalMs)));
 
 let done = store.get("done", 0);
 while (count === 0 || done < count) {
-  const batch = count === 0 ? MAX_BATCH : Math.min(MAX_BATCH, count - done);
+  const batch = count === 0 ? fullBatch : Math.min(fullBatch, count - done);
   tapBurst(point, batch, intervalMs);
   done += batch;
   store.set("done", done);
@@ -109,12 +112,12 @@ Stop and the kill switch cannot be caught: a `try`/`catch` around a loop does no
 - One active run per phone. A second start fails with "A script is already running on this phone".
 - Memory: `limits.memoryMb`, default 64 MB. Stack: 1 MB.
 - Time: `limits.maxRunMinutes`, when set; the run fails when it is reached.
-- Actions: `limits.actionsPerMinute`; operations over the limit wait.
+- Actions: `limits.actionsPerMinute` applies to `input` operations only; `observe` and `apps` calls are not throttled. Each tap of a `tapBurst` counts as one action. Operations over the limit wait.
 - Stop on the page, the tray and the kill switch (`Cmd+Option+Shift+K` on macOS, `Ctrl+Alt+Shift+K` elsewhere) take effect within milliseconds, including inside `while (true) {}` and during `sleep`. The kill switch stops every run, and is registered only while a run is active.
-- Logs: the last 2000 lines per run are kept in memory. `runs/<script>/run.log` rotates at 1 MB and keeps 5 files. "Show audit log" reveals `runs/<script>/audit.jsonl`, a record of every operation the script made.
+- Logs: the last 2000 lines per run are kept in memory. `runs/<script>/<phone>/run.log` rotates at 1 MB and keeps 5 files. "Show audit log" reveals `runs/<script>/<phone>/audit.jsonl` for the phone of the run being viewed, a record of every operation the script made there. `<phone>` is the phone's serial, with characters that cannot appear in file names replaced by `_`.
 
 ## Store and resume
 
-`store.set` writes the value to `<app data>/runs/<script>/state.json` immediately, and `store.get` reads it back in later runs. Values must be JSON.
+`store.set` writes the value to `<app data>/runs/<script>/<phone>/state.json` immediately, and `store.get` reads it back in later runs on the same phone. Each phone has its own store. Values must be JSON.
 
-A script with `"resumable": true` is restarted with the same params when the app launches again or the phone reconnects after the run ended on `device_gone`. Each record resumes at most once per launch. The script resumes by reading its own progress from the store, as the example does with `done`. "Stop all" drops every resume record.
+A script with `"resumable": true` is restarted with the same params when the app launches again or the phone reconnects after the run ended on `device_gone`. Each record resumes at most once per launch. The script resumes by reading its own progress from the store, as the example does with `done`. Quitting the app during a resumable run keeps its record, so it resumes at the next launch. "Stop all" drops every resume record.
