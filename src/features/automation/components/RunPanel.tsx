@@ -96,9 +96,9 @@ function runDuration(run: RunInfo): string {
   return run.endedAt === null ? "-" : formatElapsed(run.endedAt - run.startedAt);
 }
 
-export function AuditButton({ onClick }: { onClick: () => void }) {
+export function AuditButton({ onClick }: { onClick: (() => void) | null }) {
   return (
-    <Button variant="ghost" size="sm" onClick={onClick}>
+    <Button variant="ghost" size="sm" onClick={onClick ?? undefined} disabled={!onClick}>
       <FileText />
       Show audit log
     </Button>

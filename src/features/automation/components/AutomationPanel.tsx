@@ -97,7 +97,16 @@ export function AutomationPanel() {
             </Section>
             <Section
               title="Log"
-              action={<AuditButton onClick={() => folder.revealAudit.mutate(script.name)} />}
+              action={
+                <AuditButton
+                  onClick={
+                    viewedRun
+                      ? () =>
+                          folder.revealAudit.mutate({ name: script.name, serial: viewedRun.serial })
+                      : null
+                  }
+                />
+              }
             >
               <RunLog key={viewedRun?.id} lines={lines} />
               <RecentRuns

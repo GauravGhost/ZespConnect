@@ -112,8 +112,12 @@ fn build_host(job: &RunJob, logger: &Rc<RunLogger>) -> Result<AppScriptHost> {
         permissions: manifest.permissions.clone(),
         actions_per_minute: manifest.limits.actions_per_minute,
         stop: job.stop.clone(),
-        store: Store::open(script_runs.script_dir(&manifest.name).join(STATE_FILE))?,
-        audit: RotatingFile::open(script_runs.audit_file(&manifest.name))?,
+        store: Store::open(
+            script_runs
+                .run_dir(&manifest.name, &job.serial)
+                .join(STATE_FILE),
+        )?,
+        audit: RotatingFile::open(script_runs.audit_file(&manifest.name, &job.serial))?,
         on_log,
         on_action,
     }))
@@ -158,7 +162,7 @@ struct RunLogger {
 impl RunLogger {
     fn open(job: &RunJob) -> Self {
         let path = runs::runs(&job.app)
-            .script_dir(&job.package.manifest.name)
+            .run_dir(&job.package.manifest.name, &job.serial)
             .join(LOG_FILE);
         let logger = Self {
             app: job.app.clone(),

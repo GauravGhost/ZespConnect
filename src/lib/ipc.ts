@@ -308,7 +308,9 @@ export const ipc = {
     runs: () => invoke<RunInfo[]>("list_script_runs"),
     logs: (id: string) => invoke<RunLogLine[]>("script_run_logs", { id }),
     openFolder: () => invoke<void>("open_scripts_folder"),
-    revealAudit: (name: string) => invoke<void>("reveal_script_audit", { name }),
+    /** The audit log is kept per script and phone. */
+    revealAudit: ({ name, serial }: { name: string; serial: string }) =>
+      invoke<void>("reveal_script_audit", { name, serial }),
   },
 
   capture: {

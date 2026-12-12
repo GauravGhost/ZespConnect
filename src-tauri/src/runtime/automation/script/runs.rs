@@ -19,7 +19,7 @@ use crate::services::automation::script::manifest::{resolve_params, Manifest};
 use crate::state::AppState;
 use crate::util::time::unix_now_millis;
 use crate::util::validation::validate_serial;
-use crate::util::{read_json, write_json};
+use crate::util::{read_json, safe_file_name, write_json};
 
 pub const EVENT_RUN_CHANGED: &str = "automation:run:changed";
 pub const EVENT_RUN_LOG: &str = "automation:run:log";
@@ -214,14 +214,15 @@ impl Runs {
         }
     }
 
-    /// Where a script's log, audit and store live.
-    pub fn script_dir(&self, script: &str) -> PathBuf {
-        self.runs_dir.join(script)
+    /// Where a script's log, audit and store live for one phone, so runs of the same script on
+    /// two phones never share them.
+    pub fn run_dir(&self, script: &str, serial: &str) -> PathBuf {
+        self.runs_dir.join(script).join(serial_folder(serial))
     }
 
-    /// Every call a script makes, one JSON object per line.
-    pub fn audit_file(&self, script: &str) -> PathBuf {
-        self.script_dir(script).join(AUDIT_FILE)
+    /// Every call a script makes on the phone, one JSON object per line.
+    pub fn audit_file(&self, script: &str, serial: &str) -> PathBuf {
+        self.run_dir(script, serial).join(AUDIT_FILE)
     }
 
     fn active_file(&self) -> PathBuf {
@@ -461,6 +462,16 @@ fn unknown_run(id: &str) -> AppError {
     AppError::Invalid(format!("No script run with id {id}"))
 }
 
+/// A serial as a folder name. Wireless serials hold ':', and a serial of only dots would point
+/// at a parent folder.
+fn serial_folder(serial: &str) -> String {
+    let name = safe_file_name(serial);
+    if name.chars().all(|c| c == '.') {
+        return name.replace('.', "_");
+    }
+    name
+}
+
 fn push_line(log: &mut VecDeque<RunLogLine>, line: RunLogLine) {
     if log.len() == MAX_LOG_LINES {
         log.pop_front();
@@ -555,6 +566,28 @@ mod tests {
             .begin(&manifest("farm", true), request("farm", serial))
             .unwrap();
         info.id
+    }
+
+    #[test]
+    fn run_files_are_kept_apart_per_phone() {
+        let runs = Runs::new(Path::new("data"));
+
+        assert_eq!(
+            runs.run_dir("auto-clicker", "192.168.1.5:5555"),
+            Path::new("data/runs/auto-clicker/192.168.1.5_5555")
+        );
+        assert_eq!(
+            runs.audit_file("auto-clicker", "R58M"),
+            Path::new("data/runs/auto-clicker/R58M/audit.jsonl")
+        );
+        assert_eq!(
+            runs.run_dir("auto-clicker", ".."),
+            Path::new("data/runs/auto-clicker/__")
+        );
+        assert_eq!(
+            runs.run_dir("auto-clicker", "a/../b"),
+            Path::new("data/runs/auto-clicker/a_.._b")
+        );
     }
 
     #[test]

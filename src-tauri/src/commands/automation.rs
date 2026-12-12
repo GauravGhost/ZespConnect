@@ -9,6 +9,7 @@ use crate::runtime::automation::script::runs;
 use crate::services::automation::script::manifest;
 use crate::state::AppState;
 use crate::util::ensure_dir;
+use crate::util::validation::validate_serial;
 
 #[tauri::command]
 pub fn get_automation_api(app: AppHandle) -> AutomationApiStatus {
@@ -66,11 +67,14 @@ pub fn open_scripts_folder(app: AppHandle) -> Result<()> {
 }
 
 #[tauri::command]
-pub fn reveal_script_audit(name: String, app: AppHandle) -> Result<()> {
+pub fn reveal_script_audit(name: String, serial: String, app: AppHandle) -> Result<()> {
     manifest::validate_name(&name)?;
-    let audit = app.state::<AppState>().runs().audit_file(&name);
+    validate_serial(&serial)?;
+    let audit = app.state::<AppState>().runs().audit_file(&name, &serial);
     if !audit.exists() {
-        return Err(AppError::Invalid(format!("{name} has no audit log yet")));
+        return Err(AppError::Invalid(format!(
+            "{name} has no audit log for this phone yet"
+        )));
     }
     app.opener()
         .reveal_item_in_dir(audit)
