@@ -1,6 +1,8 @@
 //! Global hotkey routing. The launcher hotkey is always registered when enabled; the kill switch
 //! is registered only while a script run is active.
 
+use std::sync::{Mutex, PoisonError};
+
 use tauri::AppHandle;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 
@@ -46,9 +48,18 @@ fn route(shortcut: &Shortcut) -> HotkeyAction {
     }
 }
 
+/// Serializes reading the run state and applying it, so concurrent status changes cannot leave
+/// the hotkey out of step with the runs. Not the run registry's lock: that must not be held
+/// across OS calls.
+static KILL_SWITCH_SYNC: Mutex<()> = Mutex::new(());
+
 /// Registers the kill switch while a run is active and releases it when none is. A failed
 /// registration only costs the hotkey: the page and the tray still stop runs.
-pub fn sync_kill_switch(app: &AppHandle, run_active: bool) {
+pub fn sync_kill_switch(app: &AppHandle) {
+    let _serialized = KILL_SWITCH_SYNC
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner);
+    let run_active = runs::list(app).iter().any(|run| run.status.is_active());
     let shortcuts = app.global_shortcut();
     let shortcut = kill_switch_shortcut();
     if shortcuts.is_registered(shortcut) == run_active {

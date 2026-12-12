@@ -190,8 +190,7 @@ fn launch(app: &AppHandle, request: StartRun, prepared: PreparedRun) -> Result<R
 /// Every run status change goes through here: the UI and the tray follow it.
 fn on_status_changed(app: &AppHandle, info: &RunInfo) {
     let _ = app.emit(EVENT_RUN_CHANGED, info);
-    let run_active = list(app).iter().any(|run| run.status.is_active());
-    hotkeys::sync_kill_switch(app, run_active);
+    hotkeys::sync_kill_switch(app);
     crate::tray::sync(app);
 }
 
