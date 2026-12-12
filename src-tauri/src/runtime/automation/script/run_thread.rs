@@ -3,6 +3,7 @@
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
@@ -20,6 +21,7 @@ use crate::runtime::automation::script::library::ScriptPackage;
 use crate::runtime::automation::script::runs::{self, RunEnd, EVENT_RUN_LOG};
 use crate::runtime::automation::script::stop::StopToken;
 use crate::services::automation::action::ActError;
+use crate::services::automation::script::log_batch::{LogBatch, LogBatchStep};
 use crate::services::automation::watchers::Watcher;
 use crate::util::time::unix_now_millis;
 
@@ -65,6 +67,7 @@ fn carry_out(job: RunJob) {
     };
     remove_watchers(&job, &watchers);
     logger.write(&end.describe());
+    logger.flush();
     runs::end_run(&job.app, &job.id, end, keep_record);
 }
 
@@ -152,11 +155,13 @@ fn remove_watchers(job: &RunJob, names: &[String]) {
     });
 }
 
-/// Writes a run's log lines to its ring buffer, the script's log file and the UI.
+/// Writes a run's log lines to its ring buffer, the script's log file and the UI. The UI gets
+/// them in batches, so a script that logs in a tight loop cannot flood it.
 struct RunLogger {
     app: AppHandle,
     id: String,
     file: RefCell<Option<RotatingFile>>,
+    batch: Arc<Mutex<LogBatch<RunLogLine>>>,
 }
 
 impl RunLogger {
@@ -168,6 +173,7 @@ impl RunLogger {
             app: job.app.clone(),
             id: job.id.clone(),
             file: RefCell::new(None),
+            batch: Arc::default(),
         };
         match RotatingFile::open(path) {
             Ok(file) => *logger.file.borrow_mut() = Some(file),
@@ -184,7 +190,29 @@ impl RunLogger {
         };
         self.write_to_file(&line);
         runs::record_line(&self.app, &line);
-        let _ = self.app.emit(EVENT_RUN_LOG, &line);
+        self.send(line);
+    }
+
+    /// Batches are emitted while the batch lock is held, so they reach the UI in order.
+    fn send(&self, line: RunLogLine) {
+        let mut batch = lock_batch(&self.batch);
+        match batch.push(line, Instant::now()) {
+            LogBatchStep::Send(lines) => emit_lines(&self.app, &lines),
+            LogBatchStep::FlushAfter(delay) => {
+                let app = self.app.clone();
+                let pending = Arc::clone(&self.batch);
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(delay).await;
+                    flush_lines(&app, &pending);
+                });
+            }
+            LogBatchStep::Wait => {}
+        }
+    }
+
+    /// Sends the lines still held, once the run has ended.
+    fn flush(&self) {
+        flush_lines(&self.app, &self.batch);
     }
 
     fn write_to_file(&self, line: &RunLogLine) {
@@ -200,6 +228,23 @@ impl RunLogger {
             self.write("Could not write the log file; later lines are not saved");
         }
     }
+}
+
+fn flush_lines(app: &AppHandle, batch: &Mutex<LogBatch<RunLogLine>>) {
+    let mut batch = lock_batch(batch);
+    let lines = batch.flush(Instant::now());
+    if !lines.is_empty() {
+        emit_lines(app, &lines);
+    }
+}
+
+fn emit_lines(app: &AppHandle, lines: &[RunLogLine]) {
+    let _ = app.emit(EVENT_RUN_LOG, lines);
+}
+
+/// The batch only holds plain data, so a panic elsewhere cannot leave it inconsistent.
+fn lock_batch(batch: &Mutex<LogBatch<RunLogLine>>) -> MutexGuard<'_, LogBatch<RunLogLine>> {
+    batch.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn status_for_outcome(

@@ -6,10 +6,10 @@ import { useBackendEvents } from "@/hooks/useBackendEvents";
 import { events } from "@/lib/events";
 import { errorMessage, ipc } from "@/lib/ipc";
 import type { RunInfo, RunLogLine, ScriptSummary, StartRun } from "@/types";
+import { appendLines, mergeStored } from "./runLog";
 
 const SCRIPTS_KEY = ["automation-scripts"];
 const RUNS_KEY = ["automation-runs"];
-const MAX_LOG_LINES = 2000;
 
 export function useScripts() {
   return useQuery({ queryKey: SCRIPTS_KEY, queryFn: ipc.automation.scripts });
@@ -43,9 +43,9 @@ function sortNewestFirst(runs: RunInfo[]): RunInfo[] {
 }
 
 /**
- * The log of one run: what the backend kept, then the lines that arrive while it is shown.
- * The listener is registered before the stored log is read, and lines that arrive meanwhile
- * are held back and merged in, so none falls in the gap.
+ * The log of one run: what the backend kept, then the batches of lines that arrive while it is
+ * shown. The listener is registered before the stored log is read, and lines that arrive
+ * meanwhile are held back and merged in, so none falls in the gap.
  */
 export function useRunLog(id: string | null): RunLogLine[] {
   const [log, setLog] = useState<{ id: string | null; lines: RunLogLine[] }>({ id, lines: [] });
@@ -57,14 +57,15 @@ export function useRunLog(id: string | null): RunLogLine[] {
     const early: RunLogLine[] = [];
     let unlisten: (() => void) | undefined;
 
-    const onLine = (line: RunLogLine) => {
-      if (!current || line.id !== id) return;
-      if (loaded) setLog((log) => ({ id, lines: appendLine(log.lines, line) }));
-      else early.push(line);
+    const onBatch = (batch: RunLogLine[]) => {
+      const lines = batch.filter((line) => line.id === id);
+      if (!current || lines.length === 0) return;
+      if (loaded) setLog((log) => ({ id, lines: appendLines(log.lines, lines) }));
+      else early.push(...lines);
     };
 
     events
-      .automationRunLog((event) => onLine(event.payload))
+      .automationRunLog((event) => onBatch(event.payload))
       .then(async (stop) => {
         if (!current) return stop();
         unlisten = stop;
@@ -82,21 +83,6 @@ export function useRunLog(id: string | null): RunLogLine[] {
   }, [id]);
 
   return log.id === id ? log.lines : [];
-}
-
-function appendLine(lines: RunLogLine[], line: RunLogLine): RunLogLine[] {
-  return [...lines, line].slice(-MAX_LOG_LINES);
-}
-
-/** Lines that arrived before the stored log did may already be in it. */
-function mergeStored(stored: RunLogLine[], live: RunLogLine[]): RunLogLine[] {
-  const known = new Set(stored.map(lineKey));
-  const fresh = live.filter((line) => !known.has(lineKey(line)));
-  return [...stored, ...fresh].slice(-MAX_LOG_LINES);
-}
-
-function lineKey(line: RunLogLine): string {
-  return `${line.at}|${line.text}`;
 }
 
 interface StartScriptRequest {

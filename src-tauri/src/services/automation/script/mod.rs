@@ -9,6 +9,7 @@
     )
 )]
 
+pub mod log_batch;
 pub mod manifest;
 pub mod permission;
 pub mod rate;

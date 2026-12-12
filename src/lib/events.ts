@@ -40,7 +40,8 @@ export interface BackendEvents {
   "tools:install:progress": InstallProgress;
   "tools:install:done": InstallDone;
   "automation:run:changed": RunInfo;
-  "automation:run:log": RunLogLine;
+  /** A run's new log lines, sent in batches at most every 100 ms. */
+  "automation:run:log": RunLogLine[];
   "tray:navigate": { tab: string };
   "wireless:reconnected": ReconnectEvent;
   /** A saved phone answered but no longer trusts this computer. */
@@ -103,7 +104,7 @@ export const events = {
     onBackendEvent("tools:install:done", handler),
   automationRunChanged: (handler: EventCallback<RunInfo>) =>
     onBackendEvent("automation:run:changed", handler),
-  automationRunLog: (handler: EventCallback<RunLogLine>) =>
+  automationRunLog: (handler: EventCallback<RunLogLine[]>) =>
     onBackendEvent("automation:run:log", handler),
   trayNavigate: (handler: EventCallback<BackendEvents["tray:navigate"]>) =>
     onBackendEvent("tray:navigate", handler),
