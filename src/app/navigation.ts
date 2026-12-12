@@ -2,6 +2,7 @@ import type { LucideIcon } from "lucide-react";
 import {
   AppWindow,
   Blocks,
+  Bot,
   FolderOpen,
   Activity,
   Bug,
@@ -70,6 +71,13 @@ export const NAV_GROUPS: NavGroup[] = [
         icon: Joystick,
         description: "Low-latency play and streaming",
         shortcutKey: "g",
+      },
+      {
+        id: "automation",
+        label: "Automation",
+        icon: Bot,
+        description: "Scripts that drive the phone",
+        shortcutKey: "u",
       },
       {
         id: "files",
@@ -164,4 +172,9 @@ export function tabForShortcut(press: ShortcutPress, isMac: boolean): TabId | nu
 /** A tab shortcut as the user's keyboard labels it, such as "⌘1" or "Ctrl+1". */
 export function shortcutLabel(item: NavItem, isMac: boolean): string {
   return `${isMac ? "⌘" : "Ctrl+"}${item.shortcutKey}`;
+}
+
+/** The hotkey that stops every script run, as the platform labels it. */
+export function killSwitchLabel(isMac: boolean): string {
+  return isMac ? "⌘⌥Esc" : "Ctrl+Alt+Esc";
 }

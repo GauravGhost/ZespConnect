@@ -8,6 +8,7 @@ import { ToolStatusBanner } from "@/components/app/ToolStatusBanner";
 import { useAppStore, type TabId } from "@/app/store";
 import { AppsPanel } from "@/features/apps";
 import { FeaturesPanel, useRecordingResults } from "@/features/connected";
+import { AutomationPanel } from "@/features/automation";
 import { ConsolePanel } from "@/features/console";
 import { DebuggingPanel } from "@/features/debugging";
 import { OverviewPanel } from "@/features/devices";
@@ -29,6 +30,7 @@ function ActiveFeature({ tab }: { tab: TabId }) {
   if (tab === "apps") return <AppsPanel />;
   if (tab === "mirror") return <MirrorPanel />;
   if (tab === "game") return <GameModePanel />;
+  if (tab === "automation") return <AutomationPanel />;
   if (tab === "wireless") return <WirelessPanel />;
   if (tab === "files") return <FilesPanel />;
   if (tab === "console") return <ConsolePanel />;

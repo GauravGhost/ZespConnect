@@ -266,6 +266,61 @@ export interface AutomationApiStatus {
   mcpCommand: string;
 }
 
+export type ScriptPermission = "input" | "observe" | "apps";
+
+export interface ScriptParam {
+  key: string;
+  label: string;
+  type: "number" | "text" | "boolean" | "point" | "textList";
+  default: unknown;
+  min: number | null;
+  max: number | null;
+}
+
+export interface ScriptSummary {
+  name: string;
+  title: string;
+  description: string;
+  version: string;
+  permissions: ScriptPermission[];
+  params: ScriptParam[];
+  builtin: boolean;
+  approved: boolean;
+  resumable: boolean;
+  /** Set when the package could not be loaded. */
+  error: string | null;
+}
+
+export type RunStatus = "running" | "stopping" | "finished" | "stopped" | "failed";
+
+export interface RunInfo {
+  id: string;
+  script: string;
+  title: string;
+  serial: string;
+  status: RunStatus;
+  /** Unix milliseconds. */
+  startedAt: number;
+  endedAt: number | null;
+  /** Input operations the script has made. */
+  actions: number;
+  error: string | null;
+}
+
+export interface RunLogLine {
+  /** The run's id. */
+  id: string;
+  /** Unix milliseconds. */
+  at: number;
+  text: string;
+}
+
+export interface StartRun {
+  script: string;
+  serial: string;
+  params: Record<string, unknown>;
+}
+
 /** The phone the launcher popup acts on. */
 export type LauncherTarget =
   | { kind: "ready"; serial: string; name: string }

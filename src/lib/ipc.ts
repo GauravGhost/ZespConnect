@@ -4,6 +4,10 @@ import type {
   AppInfo,
   AppListResult,
   AutomationApiStatus,
+  RunInfo,
+  RunLogLine,
+  ScriptSummary,
+  StartRun,
   Avd,
   CaptureDirs,
   CrashReport,
@@ -296,6 +300,15 @@ export const ipc = {
   automation: {
     apiStatus: () => invoke<AutomationApiStatus>("get_automation_api"),
     setApi: (enabled: boolean) => invoke<AutomationApiStatus>("set_automation_api", { enabled }),
+    scripts: () => invoke<ScriptSummary[]>("list_scripts"),
+    approve: (name: string) => invoke<void>("approve_script", { name }),
+    start: (request: StartRun) => invoke<RunInfo>("start_script_run", { request }),
+    stop: (id: string) => invoke<void>("stop_script_run", { id }),
+    stopAll: () => invoke<void>("stop_all_script_runs"),
+    runs: () => invoke<RunInfo[]>("list_script_runs"),
+    logs: (id: string) => invoke<RunLogLine[]>("script_run_logs", { id }),
+    openFolder: () => invoke<void>("open_scripts_folder"),
+    revealAudit: (name: string) => invoke<void>("reveal_script_audit", { name }),
   },
 
   capture: {

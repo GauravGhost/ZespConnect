@@ -10,6 +10,7 @@ export type TabId =
   | "apps"
   | "mirror"
   | "game"
+  | "automation"
   | "wireless"
   | "files"
   | "console"
@@ -29,12 +30,15 @@ interface AppStore {
   /** Latest scrcpy version whose update banner the user dismissed. */
   dismissedScrcpyUpdate: string | null;
   appsView: AppsView;
+  /** The user has seen the notice about automating apps that forbid it. */
+  automationNoticeSeen: boolean;
   setActiveTab: (tab: TabId) => void;
   setSelectedSerial: (serial: string | null) => void;
   setThemeId: (id: string) => void;
   setThemeMode: (mode: ThemeMode) => void;
   dismissScrcpyUpdate: (version: string) => void;
   setAppsView: (view: AppsView) => void;
+  markAutomationNoticeSeen: () => void;
 }
 
 export const useAppStore = create<AppStore>()(
@@ -46,12 +50,14 @@ export const useAppStore = create<AppStore>()(
       themeMode: "system",
       dismissedScrcpyUpdate: null,
       appsView: "list",
+      automationNoticeSeen: false,
       setActiveTab: (activeTab) => set({ activeTab }),
       setSelectedSerial: (selectedSerial) => set({ selectedSerial }),
       setThemeId: (themeId) => set({ themeId }),
       setThemeMode: (themeMode) => set({ themeMode }),
       dismissScrcpyUpdate: (dismissedScrcpyUpdate) => set({ dismissedScrcpyUpdate }),
       setAppsView: (appsView) => set({ appsView }),
+      markAutomationNoticeSeen: () => set({ automationNoticeSeen: true }),
     }),
     {
       name: "zesp-connect-ui",
@@ -69,6 +75,7 @@ export const useAppStore = create<AppStore>()(
         themeMode: state.themeMode,
         dismissedScrcpyUpdate: state.dismissedScrcpyUpdate,
         appsView: state.appsView,
+        automationNoticeSeen: state.automationNoticeSeen,
       }),
     },
   ),

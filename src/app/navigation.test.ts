@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { SETTINGS_NAV, shortcutLabel, tabForShortcut } from "./navigation";
+import { killSwitchLabel, SETTINGS_NAV, shortcutLabel, tabForShortcut } from "./navigation";
 
 const press = (key: string, modifiers: Partial<KeyboardEvent> = {}) => ({
   key,
@@ -26,6 +26,11 @@ describe("tabForShortcut", () => {
     expect(tabForShortcut(press(".", { ctrlKey: true }), false)).toBe("wireless");
   });
 
+  it("opens Automation with the U key", () => {
+    expect(tabForShortcut(press("u", { metaKey: true }), true)).toBe("automation");
+    expect(tabForShortcut(press("u", { ctrlKey: true }), false)).toBe("automation");
+  });
+
   it("ignores the other platform's modifier", () => {
     expect(tabForShortcut(press("1", { ctrlKey: true }), true)).toBeNull();
     expect(tabForShortcut(press("1", { metaKey: true }), false)).toBeNull();
@@ -43,5 +48,12 @@ describe("shortcutLabel", () => {
   it("labels shortcuts for the platform", () => {
     expect(shortcutLabel(SETTINGS_NAV, true)).toBe("⌘,");
     expect(shortcutLabel(SETTINGS_NAV, false)).toBe("Ctrl+,");
+  });
+});
+
+describe("killSwitchLabel", () => {
+  it("labels the kill switch for the platform", () => {
+    expect(killSwitchLabel(true)).toBe("⌘⌥Esc");
+    expect(killSwitchLabel(false)).toBe("Ctrl+Alt+Esc");
   });
 });

@@ -12,6 +12,8 @@ import type {
   NowPlaying,
   ReconnectEvent,
   RecordingOutcome,
+  RunInfo,
+  RunLogLine,
 } from "@/types";
 
 /** Typed map of the backend events emitted via `AppHandle::emit`. */
@@ -37,6 +39,8 @@ export interface BackendEvents {
   "install:progress": { serial: string; package: string; progress: number; message: string };
   "tools:install:progress": InstallProgress;
   "tools:install:done": InstallDone;
+  "automation:run:changed": RunInfo;
+  "automation:run:log": RunLogLine;
   "tray:navigate": { tab: string };
   "wireless:reconnected": ReconnectEvent;
   /** A saved phone answered but no longer trusts this computer. */
@@ -97,6 +101,10 @@ export const events = {
     onBackendEvent("tools:install:progress", handler),
   toolsInstallDone: (handler: EventCallback<InstallDone>) =>
     onBackendEvent("tools:install:done", handler),
+  automationRunChanged: (handler: EventCallback<RunInfo>) =>
+    onBackendEvent("automation:run:changed", handler),
+  automationRunLog: (handler: EventCallback<RunLogLine>) =>
+    onBackendEvent("automation:run:log", handler),
   trayNavigate: (handler: EventCallback<BackendEvents["tray:navigate"]>) =>
     onBackendEvent("tray:navigate", handler),
   wirelessReconnected: (handler: EventCallback<ReconnectEvent>) =>
