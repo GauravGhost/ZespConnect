@@ -1,0 +1,89 @@
+//! Phone automation: the phone agent and the supervisor that keeps it running while in use.
+
+pub mod agent_link;
+pub mod supervisor;
+
+use std::time::Duration;
+
+use tauri::{AppHandle, Manager};
+
+use crate::error::{AppError, Result};
+use crate::models::Device;
+use crate::runtime::automation::agent_link::AdbLauncher;
+use crate::services::adb;
+use crate::services::automation::protocol::{Request, ScreenshotOptions, Tree, TreeOptions};
+use crate::state::AppState;
+
+/// How long a freed connection may take to show up as free after its holders are ended.
+const RELEASE_TIMEOUT: Duration = Duration::from_secs(10);
+const RELEASE_POLL: Duration = Duration::from_millis(500);
+
+async fn request(app: &AppHandle, serial: &str, request: Request) -> Result<Vec<u8>> {
+    let agents = app.state::<AppState>().automation();
+    agents
+        .request(serial, || AdbLauncher::new(app, serial), request)
+        .await
+}
+
+pub fn is_running(app: &AppHandle, serial: &str) -> bool {
+    app.state::<AppState>().automation().is_running(serial)
+}
+
+/// Every window's nodes, read through the device's agent.
+pub async fn tree(app: &AppHandle, serial: &str) -> Result<Tree> {
+    let payload = request(app, serial, Request::Tree(TreeOptions::default())).await?;
+    Ok(serde_json::from_slice(&payload)?)
+}
+
+/// A full-size PNG, in the same pixel space as the tree's bounds.
+pub async fn screenshot(app: &AppHandle, serial: &str) -> Result<Vec<u8>> {
+    request(
+        app,
+        serial,
+        Request::Screenshot(ScreenshotOptions { max_side: 0 }),
+    )
+    .await
+}
+
+/// End the shell processes holding the device's UiAutomation connection, at the user's request:
+/// the holder may be their own test run, so this never happens on its own.
+pub async fn release(app: &AppHandle, serial: &str) -> Result<()> {
+    let adb_path = adb::adb_path(&app.state::<AppState>().tools())?;
+    let holders = agent_link::holders(&adb_path, serial).await?;
+    let pids: Vec<u32> = holders
+        .iter()
+        .filter(|holder| holder.killable())
+        .map(|holder| holder.pid)
+        .collect();
+    if pids.is_empty() && !holders.is_empty() {
+        return Err(AppError::CommandFailed(
+            "The connection is held by an app on the phone. Stop that app, then try again.".into(),
+        ));
+    }
+
+    if !pids.is_empty() {
+        agent_link::kill(&adb_path, serial, &pids).await?;
+        let deadline = tokio::time::Instant::now() + RELEASE_TIMEOUT;
+        while tokio::time::Instant::now() < deadline {
+            let remaining = agent_link::holders(&adb_path, serial).await?;
+            if !remaining.iter().any(|holder| pids.contains(&holder.pid)) {
+                break;
+            }
+            tokio::time::sleep(RELEASE_POLL).await;
+        }
+    }
+    app.state::<AppState>()
+        .automation()
+        .clear_unavailable(serial);
+    Ok(())
+}
+
+/// Stop the agents of devices that disconnected.
+pub fn devices_changed(app: &AppHandle, devices: &[Device]) {
+    let connected: Vec<&str> = devices
+        .iter()
+        .filter(|device| device.connected)
+        .map(|device| device.serial.as_str())
+        .collect();
+    app.state::<AppState>().automation().retain(&connected);
+}

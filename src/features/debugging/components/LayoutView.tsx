@@ -195,7 +195,7 @@ function NodeDetails({ node, pinned }: { node: LayoutNode | null; pinned: boolea
 }
 
 export function LayoutView({ serial }: { serial: string }) {
-  const { snapshot, capturing, error, capture } = useLayoutCapture(serial);
+  const { snapshot, capturing, error, busy, capture, release } = useLayoutCapture(serial);
   const [hovered, setHovered] = useState<LayoutNode | null>(null);
   const [selected, setSelected] = useState<LayoutNode | null>(null);
 
@@ -231,6 +231,11 @@ export function LayoutView({ serial }: { serial: string }) {
           <span className="text-muted-foreground text-xs">{snapshot.nodes.length} views</span>
         ) : null}
         {error ? <span className="text-destructive truncate text-xs">{error}</span> : null}
+        {busy && !capturing ? (
+          <Button variant="outline" size="sm" onClick={release}>
+            Release
+          </Button>
+        ) : null}
         <Button
           variant="ghost"
           size="icon"

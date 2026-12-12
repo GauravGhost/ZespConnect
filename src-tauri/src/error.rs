@@ -34,6 +34,10 @@ pub enum AppError {
     #[error("Cancelled")]
     Cancelled,
 
+    /// Another process holds the phone's single UiAutomation connection.
+    #[error("{0}")]
+    AutomationBusy(String),
+
     #[error("{0}")]
     Other(String),
 }
@@ -52,6 +56,7 @@ impl AppError {
             AppError::Parse(_) => "parse",
             AppError::Io(_) => "io",
             AppError::Cancelled => "cancelled",
+            AppError::AutomationBusy(_) => "automation_busy",
             AppError::Other(_) => "other",
         }
     }

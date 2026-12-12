@@ -122,7 +122,7 @@ pub async fn open(
 
     let mut streams = Vec::with_capacity(stream_count);
     for _ in 0..stream_count {
-        match accept(&listener, &mut child, &teardown.log_path).await {
+        match accept(&listener, &mut child, &teardown.log_path, "scrcpy server").await {
             Ok(stream) => streams.push(stream),
             Err(error) => {
                 let _ = child.kill().await;
@@ -140,13 +140,19 @@ pub async fn open(
     })
 }
 
-async fn accept(listener: &TcpListener, child: &mut Child, log_path: &Path) -> Result<TcpStream> {
+/// Wait for `child` (named `name` in errors) to connect back, failing early if it exits.
+pub async fn accept(
+    listener: &TcpListener,
+    child: &mut Child,
+    log_path: &Path,
+    name: &str,
+) -> Result<TcpStream> {
     let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
     loop {
         if let Some(status) = child.try_wait()? {
             return Err(AppError::CommandFailed(failure_message(
                 log_path,
-                &format!("scrcpy server exited ({status})"),
+                &format!("The {name} exited ({status})"),
             )));
         }
 
@@ -159,7 +165,7 @@ async fn accept(listener: &TcpListener, child: &mut Child, log_path: &Path) -> R
             Err(_) if tokio::time::Instant::now() >= deadline => {
                 return Err(AppError::CommandFailed(failure_message(
                     log_path,
-                    "Timed out waiting for the scrcpy server",
+                    &format!("Timed out waiting for the {name}"),
                 )));
             }
             Err(_) => {}

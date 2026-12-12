@@ -212,6 +212,7 @@ pub fn run() {
             commands::ports::clear_port_rules,
             commands::layout::dump_layout,
             commands::layout::capture_screen,
+            commands::layout::release_automation,
             commands::crashes::list_crashes,
             commands::crashes::save_bug_report,
             commands::monitor::open_performance,

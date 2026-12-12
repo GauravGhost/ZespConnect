@@ -1,3 +1,4 @@
+pub mod automation;
 pub mod clipboard_sync;
 pub mod controller_passthrough;
 pub mod controllers;

@@ -2,8 +2,8 @@ import { useMutation, useMutationState, useQuery, useQueryClient } from "@tansta
 import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 
-import { errorMessage, ipc } from "@/lib/ipc";
-import type { DeveloperState, DeveloperToggleKey } from "@/types";
+import { errorMessage, ipc, toAppError } from "@/lib/ipc";
+import type { DeveloperState, DeveloperToggleKey, SerializedAppError } from "@/types";
 import { parseLayout, type LayoutNode } from "./layout";
 
 const developerStateKey = (serial: string) => ["developer-state", serial] as const;
@@ -103,14 +103,17 @@ export interface LayoutCapture {
   snapshot: LayoutSnapshot | null;
   capturing: boolean;
   error: string | null;
+  /** Another tool holds the phone's UI automation connection, which `release` can end. */
+  busy: boolean;
   capture: () => void;
+  release: () => void;
 }
 
-/** Captured on demand only: a dump takes seconds and briefly loads the phone. */
+/** Captured on demand only. The first capture starts the phone agent, later ones are quick. */
 export function useLayoutCapture(serial: string): LayoutCapture {
   const [snapshot, setSnapshot] = useState<LayoutSnapshot | null>(null);
   const [capturing, setCapturing] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<SerializedAppError | null>(null);
   // A capture that finishes after the device changed or a newer one started is dropped.
   const generation = useRef(0);
 
@@ -143,12 +146,35 @@ export function useLayoutCapture(serial: string): LayoutCapture {
         setSnapshot({ xml, nodes, imageUrl: URL.createObjectURL(image), width, height });
       })
       .catch((failure) => {
-        if (generation.current === current) setError(errorMessage(failure));
+        if (generation.current === current) setError(toAppError(failure));
       })
       .finally(() => {
         if (generation.current === current) setCapturing(false);
       });
   }, [serial]);
 
-  return { snapshot, capturing, error, capture };
+  const release = useCallback(() => {
+    const current = ++generation.current;
+    setCapturing(true);
+    setError(null);
+    ipc.layout
+      .release(serial)
+      .then(() => {
+        if (generation.current === current) capture();
+      })
+      .catch((failure) => {
+        if (generation.current !== current) return;
+        setError(toAppError(failure));
+        setCapturing(false);
+      });
+  }, [serial, capture]);
+
+  return {
+    snapshot,
+    capturing,
+    error: error?.message ?? null,
+    busy: error?.code === "automation_busy",
+    capture,
+    release,
+  };
 }

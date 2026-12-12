@@ -3,6 +3,7 @@ pub mod apk_bundle;
 pub mod app_icons;
 pub mod apps;
 pub mod audio_out;
+pub mod automation;
 pub mod avd;
 pub mod capture;
 pub mod console;

@@ -85,13 +85,13 @@ This version replaces the first draft. It is based on research into how existing
 
 **Launch** (same pattern as scrcpy and icon-helper):
 ```
-adb push automation-agent.jar /data/local/tmp/zesp-agent-<hash>.jar
-adb shell CLASSPATH=... app_process / com.zesp.agent.Main <token> <protocolVersion>
-adb forward tcp:0 localabstract:zesp-agent-<serial-hash>
+adb push automation-agent.jar /data/local/tmp/zesp-agent-<hash>.jar   (only when missing)
+adb reverse localabstract:zesp-agent-<id> tcp:<port>
+adb shell CLASSPATH=... app_process / com.zesp.agent.Main zesp-agent-<id> <token> <protocolVersion>
 ```
-- The jar's content hash is in the file name, so it gets pushed only when it changed and an old copy can never run.
-- A protocol version handshake runs first. On a mismatch, Zesp Connect restarts the agent with the bundled jar.
-- A random token per session goes in the first frame. The socket is local to the device, but the token stops other shell processes from using it.
+- The jar's content hash (FNV-1a) is in the file name, so it gets pushed only when it changed and an old copy can never run. Older copies are deleted on push.
+- The agent connects back through an adb reverse tunnel, like scrcpy, so the app can watch for an early exit while it waits. The tunnel rule is removed once connected.
+- The agent's first frame is a Hello with the token, its protocol version and SDK, or the reason it could not connect UiAutomation (`busy`, `unsupported`, `failed`). A wrong token or version is refused.
 
 **UiAutomation setup**
 - `new UiAutomation(looper, new UiAutomationConnection())` through reflection (hidden API), then `connect(FLAG_DONT_SUPPRESS_ACCESSIBILITY_SERVICES)`.
@@ -102,19 +102,20 @@ adb forward tcp:0 localabstract:zesp-agent-<serial-hash>
 
 **Wire protocol**: length-prefixed binary frames `{type, seq, payload}`. Payloads are compact JSON for tree and events, raw bytes for images. Requests:
 - `tree {budgetMs, maxNodes}`: node list with caps (2000 nodes, depth 80, time budget). Reports `truncated` and `hiddenWindow` when the system withholds a window.
-- `watch {debounceMs}`: pushes "changed" notifications keyed by window and node, debounced (about 5 ms quick debounce, at most one push per 250 ms, animations skipped). A structural hash suppresses no-op pushes.
-- `screenshot {region, maxSide, format}`: `UiAutomation.takeScreenshot()`, cropped and scaled on the phone before sending.
-- `pixels {points|region, maxSide}`: tiny reads for game cues, a few hundred bytes.
-- `ping` / heartbeat every 2 s while connected. The cost is one frame, no adb spawn.
+- `watch {debounceMs}` (Phase 2, with settle as its first user): pushes "changed" notifications keyed by window and node, debounced (about 5 ms quick debounce, at most one push per 250 ms, animations skipped). A structural hash suppresses no-op pushes.
+- `screenshot {maxSide, format}`: `UiAutomation.takeScreenshot()`, scaled on the phone before sending. Region crops come with the vision tier.
+- `pixels {points|region, maxSide}` (Phase 6): tiny reads for game cues, a few hundred bytes.
+- Heartbeat from the agent every 2 s while connected; 6 s of silence means it is stuck. The cost is one frame, no adb spawn.
 
 **Lifecycle**
 - It starts when automation needs the device (a run starts, MCP or the API connects, or the layout inspector opens).
 - It stops after an idle timeout (default 5 min with no clients), on device disconnect, or on app exit. Stopping is clean: `disconnect()`, then exit, so the UiAutomation registration is released.
-- If it dies, binder death releases the registration and the supervisor restarts it.
+- If it dies, binder death releases the registration and the supervisor restarts it on the next request, retrying in-flight requests once (every agent request is a read, so this is safe).
 
 **Connection conflicts** (one UiAutomation per device)
-- At start, if connect fails with "already registered", report who holds it (shell `app_process`/`uiautomator` processes from `ps -A`).
-- Offer **Release** (kill only shell-uid holders, re-probe for up to 10 s), always with user consent, because the holder may be the user's own Appium or test run.
+- At start, if connect fails with "already registered", report who holds it (processes mentioning `uiautomator`, `appium` or our agent in `ps -A`; scrcpy is never listed).
+- A leftover agent from an earlier run of Zesp Connect is ended automatically, since it is ours.
+- Otherwise offer **Release** (kill only shell-uid holders, re-probe for up to 10 s), always with user consent, because the holder may be the user's own Appium or test run. The layout inspector shows this as a Release button.
 - While our agent is running, the existing layout inspector (`services/layout.rs`) reads through it instead of `uiautomator dump`, which would otherwise fail.
 
 **Fallback ladder** (automatic, reported in the UI as the current tier)
@@ -324,7 +325,7 @@ while (true) {
 
 - **Pure core** (`services/automation/`): unit tests on recorded tree fixtures from real phones (Settings, a list with recycled rows, Flutter app, WebView, keyboard open, dialogs). Covers compaction, refs, diffs, selectors, settle logic and watchers.
 - **Agent protocol**: round-trip tests on frame encoding and decoding. Version mismatch tests.
-- **Fake adb** (`scripts/fake-adb.*` already exists): extend it for supervisor tests (drop, restart, conflict).
+- **Supervisor**: tested against an in-memory fake agent behind the `Launcher` trait (start on demand, idle stop, link drop with retry, silent agent, busy, give up after repeated failures, device gone). A fake agent in the shell `fake-adb` script would have to speak the binary protocol, so it is not used for this.
 - **Device matrix**: at least Android 9, 11, 13, 14/15 and one current version, on an emulator plus your real phones, including one OEM skin (Samsung, Xiaomi or Honor).
 - **Soak test**: an 8-hour loop script with chaos (unplug and replug, kill the agent, lock the screen, random pop-up app). Pass criteria: no crash, no stuck run without a reported reason, and memory flat on both sides.
 
@@ -336,9 +337,9 @@ Each phase stops for review and commit (per the project's phased workflow).
 
 | # | Phase | Delivers | Exit check |
 | --- | --- | --- | --- |
-| 0 | **Spike (throwaway)** - Pixel 8 done, older phone pending | Minimal phone agent: connect with the flag, dump the tree, take a screenshot, report timings. Run it on your phones. | Connect works on Android 13+ and one older phone. Tree read under 150 ms, screenshot under 50 ms. Otherwise rethink before building. |
-| 1 | **Phone agent + supervisor** | Real agent (`Compat` layer, protocol, watch events, heartbeats, idle stop), hash-named push, supervisor with restart/backoff, conflict detection, fallback tiers. Layout inspector reads through it. | Fixture and fake-adb tests. Kill/unplug chaos recovers. |
-| 2 | **Observation core + input link** | Compact tree, refs, diffs, selectors, settle, watchers. Input through reused or control-only scrcpy session. Typed errors. | Tree fixtures pass. Act-then-diff works on real apps. |
+| 0 | **Spike (throwaway)** - Pixel 8 done, older phone pending, spike deleted | Minimal phone agent: connect with the flag, dump the tree, take a screenshot, report timings. Run it on your phones. | Connect works on Android 13+ and one older phone. Tree read under 150 ms, screenshot under 50 ms. Otherwise rethink before building. |
+| 1 | **Phone agent + supervisor** - built | Real agent (`Compat` layer, protocol, heartbeats, idle stop), hash-named push, supervisor with restart/backoff, conflict detection with Release, fallback to `uiautomator dump`/`screencap`. Layout inspector reads through it. | Fixture and fake-agent tests. Kill/unplug chaos recovers. |
+| 2 | **Observation core + input link** | Watch events, compact tree, refs, diffs, selectors, settle, watchers. Input through reused or control-only scrcpy session. Typed errors. | Tree fixtures pass. Act-then-diff works on real apps. |
 | 3 | **Local API + MCP + CLI** | WS/HTTP with token (off by default), `--mcp` via rmcp with about 15 tools, resources and prompt, elicitation guard, CLI. | Claude Code completes a multi-step task using only refs and diffs. Schema under 2K tokens. |
 | 4 | **Script runtime + Automation page** | QuickJS thread per run, interrupts, memory limit, permissions, params form, live log, store, kill switch, audit log, run registry. Built-ins: auto clicker, repeat swipe. | Runaway script stops instantly. App restart resumes a resumable run. |
 | 5 | **Agent to script** | `session_to_script`, `ask/confirm/notify` routing (agent, direct LLM with the user's key, user, rule-only). | An agent records a dating-style flow, saves it, and the script runs 50 iterations with only `ask` tokens. |

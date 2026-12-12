@@ -231,6 +231,8 @@ export const ipc = {
     dump: (serial: string) => invoke<string>("dump_layout", { serial }),
     /** A PNG of the current screen. */
     screenshot: (serial: string) => invoke<ArrayBuffer>("capture_screen", { serial }),
+    /** End the other tool holding the phone's UI automation connection. */
+    release: (serial: string) => invoke<void>("release_automation", { serial }),
   },
 
   crashes: {

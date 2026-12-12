@@ -1,12 +1,13 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::RwLock;
+use std::sync::{Arc, RwLock};
 
 use crate::models::{
     Device, GameOptions, LauncherSettings, MirrorKind, MirrorProcess, MirrorSession,
     MirrorSessionSpec, ReconnectTarget, SoundRoute, ToolKind, ToolStatus,
 };
+use crate::runtime::automation::supervisor::Agents;
 use crate::runtime::clipboard_sync::SavedPhones;
 use crate::runtime::controller_passthrough::Passthrough;
 use crate::runtime::game_mode::GameSessions;
@@ -125,6 +126,7 @@ pub struct AppState {
     launcher_settings: RwLock<LauncherSettings>,
     launcher_registered: AtomicBool,
     launcher_refreshed: RwLock<HashSet<String>>,
+    automation: Arc<Agents>,
 }
 
 impl AppState {
@@ -166,7 +168,13 @@ impl AppState {
             launcher_settings: RwLock::new(LauncherSettings::default()),
             launcher_registered: AtomicBool::new(false),
             launcher_refreshed: RwLock::new(HashSet::new()),
+            automation: Arc::default(),
         }
+    }
+
+    /// Phone agents for automation, one per device while in use.
+    pub fn automation(&self) -> Arc<Agents> {
+        Arc::clone(&self.automation)
     }
 
     /// Devices whose sound plays on the computer.
