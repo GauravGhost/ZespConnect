@@ -1,5 +1,6 @@
 pub mod apps;
 pub mod audio;
+pub mod automation;
 pub mod avd;
 pub mod capture;
 pub mod clipboard;

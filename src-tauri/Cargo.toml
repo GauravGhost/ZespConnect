@@ -54,6 +54,13 @@ cpal = "0.18"
 mdns-sd = "0.21.7"
 h264-reader = "0.9"
 gilrs = "0.11.2"
+# The local automation API, and the MCP server mode that relays to it.
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "tokio"] }
+rmcp = { version = "3.13", default-features = false, features = ["server", "transport-io"] }
+
+[target.'cfg(windows)'.dependencies]
+# Release builds have no console, so the CLI attaches to the terminal it was started from.
+windows-sys = { version = "0.59", features = ["Win32_System_Console"] }
 
 [profile.release]
 codegen-units = 1

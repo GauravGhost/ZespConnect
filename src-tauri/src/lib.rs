@@ -1,3 +1,4 @@
+pub mod bridge;
 pub mod commands;
 pub mod error;
 pub mod models;
@@ -44,8 +45,11 @@ fn hide_from_dock_when_idle(app: &AppHandle, closing: &str) {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app)
+        // The MCP and CLI modes start the app in the background; that must not pop the window up.
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|arg| arg == bridge::BACKGROUND_ARG) {
+                show_main_window(app)
+            }
         }))
         .register_asynchronous_uri_scheme_protocol(
             services::file_stream::SCHEME,
@@ -102,6 +106,7 @@ pub fn run() {
 
             tray::build(app.handle())?;
             runtime::launcher::init(app.handle());
+            runtime::automation::api_server::init(app.handle());
 
             // Check for newer adb/scrcpy in the background; the UI polls the
             // status, so it just fills in once the request returns.
@@ -213,6 +218,8 @@ pub fn run() {
             commands::layout::dump_layout,
             commands::layout::capture_screen,
             commands::layout::release_automation,
+            commands::automation::get_automation_api,
+            commands::automation::set_automation_api,
             commands::crashes::list_crashes,
             commands::crashes::save_bug_report,
             commands::monitor::open_performance,
@@ -253,7 +260,10 @@ pub fn run() {
                     api.prevent_exit();
                 }
             }
-            tauri::RunEvent::Exit => clear_preview_cache(app),
+            tauri::RunEvent::Exit => {
+                clear_preview_cache(app);
+                runtime::automation::api_server::stop(app);
+            }
             _ => {}
         });
 }

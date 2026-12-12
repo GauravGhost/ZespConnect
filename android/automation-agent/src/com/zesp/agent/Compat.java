@@ -5,6 +5,7 @@ import android.app.UiAutomation;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.os.Build;
+import android.os.IBinder;
 import android.os.Looper;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
@@ -27,7 +28,75 @@ final class Compat {
     /** AccessibilityNodeInfo.FLAG_PREFETCH_DESCENDANTS_DEPTH_FIRST | FLAG_PREFETCH_UNINTERRUPTIBLE (API 33). */
     private static final int PREFETCH = 0x08 | 0x20;
 
+    private static Object power;
+    private static Object window;
+
     private Compat() {
+    }
+
+    /**
+     * Appends `"screenOn"`, `"locked"` and `"secure"` (a PIN, pattern or password) to a JSON object
+     * being built. A value the system won't report is left out, so Zesp Connect treats it as unknown.
+     */
+    static void appendScreenState(StringBuilder out) {
+        appendFlag(out, "screenOn", call(power(), "isInteractive"));
+        Object windows = window();
+        appendFlag(out, "locked", call(windows, "isKeyguardLocked"));
+        Object secure = call(windows, "isKeyguardSecure", 0);
+        appendFlag(out, "secure", secure != null ? secure : call(windows, "isKeyguardSecure"));
+    }
+
+    private static void appendFlag(StringBuilder out, String name, Object value) {
+        if (value instanceof Boolean) {
+            out.append(",\"").append(name).append("\":").append(value);
+        }
+    }
+
+    private static synchronized Object power() {
+        if (power == null) {
+            power = service("power", "android.os.IPowerManager$Stub");
+        }
+        return power;
+    }
+
+    private static synchronized Object window() {
+        if (window == null) {
+            window = service("window", "android.view.IWindowManager$Stub");
+        }
+        return window;
+    }
+
+    private static Object service(String name, String stub) {
+        try {
+            IBinder binder = (IBinder) Class.forName("android.os.ServiceManager")
+                    .getMethod("getService", String.class).invoke(null, name);
+            return Class.forName(stub).getMethod("asInterface", IBinder.class).invoke(null, binder);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    /** isKeyguardSecure takes the user id from API 28; the int overload is tried first. */
+    private static Object call(Object target, String method, int userId) {
+        if (target == null) {
+            return null;
+        }
+        try {
+            return target.getClass().getMethod(method, int.class).invoke(target, userId);
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private static Object call(Object target, String method) {
+        if (target == null) {
+            return null;
+        }
+        try {
+            return target.getClass().getMethod(method).invoke(target);
+        } catch (Exception e) {
+            return null;
+        }
     }
 
     static UiAutomation connect(Looper looper) throws Exception {

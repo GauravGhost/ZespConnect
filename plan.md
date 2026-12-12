@@ -202,7 +202,7 @@ Every act returns `{ok, diff}` or `{error, reason, closest}`. Errors are typed (
 
 ## 7. Agent workflow (MCP)
 
-**Transport**: `zesp-connect --mcp` (stdio, using the `rmcp` crate) relays to the running app over the local API and starts the app in the tray if needed. That means one download and one binary. Agents without MCP use the CLI or the HTTP API.
+**Transport**: `zesp-connect --mcp` (stdio, using the `rmcp` crate) relays to the running app over the local API and starts the app in the tray if needed (`--background`, so a running app doesn't pop its window up). It finds the API through `automation-api.json` in the app's data folder, which exists only while the API is on. That means one download and one binary. Agents without MCP use the CLI or the HTTP API.
 
 **Workflow the MCP prompt teaches the agent:**
 1. `snapshot` and act with refs. Read the diffs, don't re-snapshot.
@@ -210,7 +210,7 @@ Every act returns `{ok, diff}` or `{error, reason, closest}`. Errors are typed (
 3. When the task repeats (more than a few iterations), call `session_to_script()`. It turns the agent's successful actions (recorded as selectors, not coordinates) into a JS script. The agent edits in loops and conditions, then calls `script_save` and `script_run`.
 4. For long tasks, `script_run`, then check `run_status` and `run_logs(since)` occasionally. The agent's context stays small for hours.
 
-**Safety via MCP elicitation**: actions whose target label matches the risk list (Pay, Buy, Place order, Transfer, Delete account, Uninstall, Send to unknown, in several languages) pause and ask the user through MCP elicitation, or a desktop prompt when no MCP client is attached. Icon-only buttons can slip past a label check, so the package deny list (section 10) is the second layer.
+**Safety**: actions whose target label matches the risk list (Pay, Buy, Place order, Transfer, Delete account, Uninstall, Send to unknown, in several languages) pause and ask the user with a desktop prompt (Phase 3), the same for MCP, the CLI and the HTTP API. MCP elicitation comes with `ask`/`confirm` routing in Phase 5: newer MCP protocol versions replace server-to-client requests with input-required results, so it is built once there. Icon-only buttons can slip past a label check, so the package deny list (section 10) is the second layer.
 
 **Resources, not prompt bloat**: the script API reference and selector docs are MCP resources the agent reads only when it writes a script.
 
@@ -293,7 +293,7 @@ while (true) {
 | Phone agent crashes or the socket drops | Missed heartbeats or EOF trigger a restart with backoff (0.5 s, 1 s, 2 s ... 30 s). The in-flight operation is retried once if it was read-only, otherwise it reports `link_reset` to the script. After 5 failures in 2 min, drop to fallback tier 2 and notify. |
 | Hidden API broken on a new Android | `Compat` layer plus automatic fallback to tier 2. Show "fast mode unavailable on this phone" instead of failing. |
 | UiAutomation held by someone else | Report the holder and offer Release with consent (section 4). |
-| Screen off or locked | Check `device_state` before acting. Wake with a keycode. A secure lock is never bypassed: pause and notify the user. Optionally keep the screen awake during runs (`svc power stayon`), restored afterwards. |
+| Screen off or locked | The agent's `mark` (protocol v3) also reports screen on, keyguard showing and keyguard secure, so every action checks for free. A dark screen is woken with a keycode, a lock screen without a PIN is dismissed (`wm dismiss-keyguard`), and a secure lock is never bypassed: the action fails with `locked`. Optionally keep the screen awake during runs (`svc power stayon`), restored afterwards. |
 | Stale ref or recycled row | Role plus label/bounds matching and re-resolve, with `stale_ref` and the closest match on failure. |
 | Animations or slow screens | Event-based settle with a hard cap. Optional "reduce animations during runs" sets the three animation scales to 0 and restores the user's values afterwards. |
 | Pop-ups, ads, ANR dialogs | Watchers. |
@@ -340,7 +340,7 @@ Each phase stops for review and commit (per the project's phased workflow).
 | 0 | **Spike (throwaway)** - Pixel 8 done, older phone pending, spike deleted | Minimal phone agent: connect with the flag, dump the tree, take a screenshot, report timings. Run it on your phones. | Connect works on Android 13+ and one older phone. Tree read under 150 ms, screenshot under 50 ms. Otherwise rethink before building. |
 | 1 | **Phone agent + supervisor** - built | Real agent (`Compat` layer, protocol, heartbeats, idle stop), hash-named push, supervisor with restart/backoff, conflict detection with Release, fallback to `uiautomator dump`/`screencap`. Layout inspector reads through it. | Fixture and fake-agent tests. Kill/unplug chaos recovers. |
 | 2 | **Observation core + input link** - built | Mark/settle on the agent, compact tree, refs, diffs, selectors, watchers, operations (`ops.rs`). Input through a control-only scrcpy server. Typed errors (`not_found`, `stale_ref`, `device_gone`, `timeout`, `invalid`, `failed`). `device_state`, `locked` and `guarded` move to Phase 3 with the guard. | Tree fixtures pass. Act-then-diff works on real apps. |
-| 3 | **Local API + MCP + CLI** | WS/HTTP with token (off by default), `--mcp` via rmcp with about 15 tools, resources and prompt, elicitation guard, `device_state` with `locked` handling, `scroll(until)`, CLI. | Claude Code completes a multi-step task using only refs and diffs. Schema under 2K tokens. |
+| 3 | **Local API + MCP + CLI** - built | HTTP with token (off by default, `POST /v1/call`), `--mcp` via rmcp with 18 tools (about 1.3K tokens), a guide resource and server instructions, risky-tap guard with a desktop prompt, `device_state` with `locked` handling, `scroll(until)`, `zesp-connect cli`. WebSocket and MCP elicitation moved to Phase 5. | Claude Code completes a multi-step task using only refs and diffs. Schema under 2K tokens. |
 | 4 | **Script runtime + Automation page** | QuickJS thread per run, interrupts, memory limit, permissions, params form, live log, store, kill switch, audit log, run registry. Built-ins: auto clicker, repeat swipe. | Runaway script stops instantly. App restart resumes a resumable run. |
 | 5 | **Agent to script** | `session_to_script`, `ask/confirm/notify` routing (agent, direct LLM with the user's key, user, rule-only). | An agent records a dating-style flow, saves it, and the script runs 50 iterations with only `ask` tokens. |
 | 6 | **Vision tier** | Pixel/region reads, template matching, OS OCR, OCR selectors, `multi_touch` (needs per-finger pointer ids). Openh264 only if measurements require it. | Game cue script reacts in under 100 ms end to end. Empty-tree app is usable. |

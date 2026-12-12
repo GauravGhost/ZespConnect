@@ -20,6 +20,7 @@ const SCROLL_TO: f32 = 0.25;
 const KEYCODE_HOME: u32 = 3;
 const KEYCODE_BACK: u32 = 4;
 const KEYCODE_APP_SWITCH: u32 = 187;
+const KEYCODE_WAKEUP: u32 = 224;
 
 /// What to act on: a ref from the last snapshot (`"@e5"`), a selector, or a screen point.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -64,10 +65,15 @@ pub enum Action {
         ms: Option<u32>,
     },
     /// Reveals content in `direction` (down shows what is below), inside `target` or the screen.
+    /// With `until`, keeps scrolling until something matches, the end is reached, or `max` scrolls.
     Scroll {
         direction: Direction,
         #[serde(default)]
         target: Option<Target>,
+        #[serde(default)]
+        until: Option<Selector>,
+        #[serde(default)]
+        max: Option<u32>,
     },
     /// Types into the focused field, or taps `into` first.
     Type {
@@ -212,6 +218,11 @@ pub fn recents() -> Vec<Step> {
     key(KEYCODE_APP_SWITCH)
 }
 
+/// Turns the screen on, and does nothing to a screen that is already on.
+pub fn wake() -> Vec<Step> {
+    key(KEYCODE_WAKEUP)
+}
+
 /// Android keycodes for the key names agents and scripts use.
 pub fn keycode(name: &str) -> Option<u32> {
     Some(match name.trim().to_ascii_lowercase().as_str() {
@@ -234,7 +245,7 @@ pub fn keycode(name: &str) -> Option<u32> {
         "forward_delete" => 112,
         "recents" | "app_switch" => KEYCODE_APP_SWITCH,
         "sleep" => 223,
-        "wakeup" => 224,
+        "wakeup" => KEYCODE_WAKEUP,
         _ => return None,
     })
 }
@@ -279,6 +290,12 @@ pub enum ActError {
     },
     #[error("{reason}")]
     DeviceGone { reason: String },
+    /// The lock screen is showing. A secure lock is never bypassed.
+    #[error("{reason}")]
+    Locked { reason: String },
+    /// A risky tap (pay, buy, delete account) that the user did not allow.
+    #[error("{reason}")]
+    Guarded { reason: String },
     #[error("{reason}")]
     Timeout { reason: String },
     #[error("{reason}")]

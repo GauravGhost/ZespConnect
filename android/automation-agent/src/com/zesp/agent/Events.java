@@ -32,10 +32,10 @@ final class Events implements UiAutomation.OnAccessibilityEventListener {
         notifyAll();
     }
 
-    /** The count so far, and how long ago the last change was, so a still-changing screen can be waited out first. */
-    synchronized String mark() {
+    /** Appends the count so far, and how long ago the last change was, so a still-changing screen can be waited out first. */
+    synchronized void mark(StringBuilder out) {
         long idle = seq == 0 ? Integer.MAX_VALUE : SystemClock.uptimeMillis() - lastAt;
-        return "{\"seq\":" + seq + ",\"idleMs\":" + idle + "}";
+        out.append("\"seq\":").append(seq).append(",\"idleMs\":").append(idle);
     }
 
     /**

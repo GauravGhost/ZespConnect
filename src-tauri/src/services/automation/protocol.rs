@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::error::{AppError, Result};
 
 /// Bumped with any change to the frames or payloads below; the agent refuses other versions.
-pub const VERSION: u32 = 2;
+pub const VERSION: u32 = 3;
 pub const AGENT_CLASS: &str = "com.zesp.agent.Main";
 /// Larger than any full-resolution PNG screenshot.
 const MAX_PAYLOAD: usize = 64 << 20;
@@ -141,12 +141,20 @@ impl Default for TreeOptions {
     }
 }
 
-/// Always PNG for now; the agent also takes `"format": "jpeg"` for smaller images.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenshotOptions {
     /// 0 keeps the full size, in the same pixel space as node bounds.
     pub max_side: u32,
+    pub format: ImageFormat,
+}
+
+/// PNG is exact; JPEG is several times smaller, which matters when an agent reads the image.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ImageFormat {
+    Png,
+    Jpeg,
 }
 
 /// Waits on the phone for the screen to change after the mark `since`, then to go quiet.
@@ -162,13 +170,22 @@ pub struct SettleOptions {
     pub cap_ms: u32,
 }
 
-/// The agent's count of screen-change events, taken before an action.
+/// The agent's count of screen-change events, taken before an action, and whether the screen can
+/// take input. A state the phone won't report is `None`.
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Mark {
     pub seq: u64,
     /// Time since the last change.
     pub idle_ms: u64,
+    #[serde(default)]
+    pub screen_on: Option<bool>,
+    /// The keyguard is showing.
+    #[serde(default)]
+    pub locked: Option<bool>,
+    /// Unlocking needs a PIN, pattern or password.
+    #[serde(default)]
+    pub secure: Option<bool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -345,6 +362,28 @@ mod tests {
         assert!(Request::Mark.frame(1).payload.is_empty());
         let mark: Mark = serde_json::from_str(r#"{"seq":9,"idleMs":40}"#).unwrap();
         assert_eq!(mark.idle_ms, 40);
+        assert_eq!(mark.locked, None, "an older agent reports no screen state");
+        let locked: Mark = serde_json::from_str(
+            r#"{"seq":1,"idleMs":0,"screenOn":true,"locked":true,"secure":false}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            (locked.screen_on, locked.locked, locked.secure),
+            (Some(true), Some(true), Some(false))
+        );
+    }
+
+    #[test]
+    fn asks_for_jpeg_screenshots_by_name() {
+        let frame = Request::Screenshot(ScreenshotOptions {
+            max_side: 1024,
+            format: ImageFormat::Jpeg,
+        })
+        .frame(1);
+        assert_eq!(
+            String::from_utf8(frame.payload).unwrap(),
+            r#"{"maxSide":1024,"format":"jpeg"}"#
+        );
     }
 
     #[test]

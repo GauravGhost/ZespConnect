@@ -21,7 +21,7 @@ import java.io.IOException;
  * Usage: Main <socket name> <token> <protocol version>
  */
 public final class Main {
-    private static final int PROTOCOL_VERSION = 2;
+    private static final int PROTOCOL_VERSION = 3;
     private static final long HEARTBEAT_MS = 2000;
 
     private static final int DEFAULT_MAX_NODES = 2000;
@@ -109,7 +109,7 @@ public final class Main {
                                 options.optInt("budgetMs", DEFAULT_BUDGET_MS)));
                         break;
                     case Frames.MARK:
-                        frames.write(Frames.RESULT, request.seq, events.mark());
+                        frames.write(Frames.RESULT, request.seq, mark(events));
                         break;
                     case Frames.SETTLE:
                         frames.write(Frames.RESULT, request.seq, events.settle(
@@ -128,6 +128,14 @@ public final class Main {
                 frames.write(Frames.ERROR, request.seq, Json.error(Compat.describe(e)));
             }
         }
+    }
+
+    /** The screen-change count plus whether the screen is on and locked, which every action checks first. */
+    private static String mark(Events events) {
+        StringBuilder out = new StringBuilder("{");
+        events.mark(out);
+        Compat.appendScreenState(out);
+        return out.append('}').toString();
     }
 
     private static byte[] screenshot(UiAutomation automation, JSONObject options) {

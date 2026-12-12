@@ -1,6 +1,7 @@
 import { PlugZap } from "lucide-react";
 
 import { NoDeviceState } from "@/components/app/EmptyState";
+import { AutomationApiSettings } from "@/features/automation";
 import { LauncherSettings } from "@/features/launcher";
 import { useActiveDevice } from "@/hooks/useDevices";
 import { CaptureSettings } from "./CaptureSettings";
@@ -21,6 +22,7 @@ export function FeaturesPanel() {
       )}
       <LauncherSettings />
       <CaptureSettings />
+      <AutomationApiSettings />
     </div>
   );
 }

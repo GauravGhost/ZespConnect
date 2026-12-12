@@ -2,6 +2,8 @@
 //! input link, and the operations front ends share.
 
 pub mod agent_link;
+pub mod api;
+pub mod api_server;
 pub mod input_link;
 pub mod ops;
 pub mod supervisor;
@@ -15,7 +17,7 @@ use crate::models::Device;
 use crate::runtime::automation::agent_link::AdbLauncher;
 use crate::services::adb;
 use crate::services::automation::protocol::{
-    Mark, Request, ScreenshotOptions, SettleOptions, Settled, Tree, TreeOptions,
+    ImageFormat, Mark, Request, ScreenshotOptions, SettleOptions, Settled, Tree, TreeOptions,
 };
 use crate::state::AppState;
 
@@ -42,12 +44,23 @@ pub async fn tree(app: &AppHandle, serial: &str) -> Result<Tree> {
 
 /// A full-size PNG, in the same pixel space as the tree's bounds.
 pub async fn screenshot(app: &AppHandle, serial: &str) -> Result<Vec<u8>> {
-    request(
+    screenshot_as(
         app,
         serial,
-        Request::Screenshot(ScreenshotOptions { max_side: 0 }),
+        ScreenshotOptions {
+            max_side: 0,
+            format: ImageFormat::Png,
+        },
     )
     .await
+}
+
+pub async fn screenshot_as(
+    app: &AppHandle,
+    serial: &str,
+    options: ScreenshotOptions,
+) -> Result<Vec<u8>> {
+    request(app, serial, Request::Screenshot(options)).await
 }
 
 /// The agent's count of screen changes, to settle from after an action.

@@ -7,6 +7,7 @@ use crate::models::{
     Device, GameOptions, LauncherSettings, MirrorKind, MirrorProcess, MirrorSession,
     MirrorSessionSpec, ReconnectTarget, SoundRoute, ToolKind, ToolStatus,
 };
+use crate::runtime::automation::api_server::ApiServer;
 use crate::runtime::automation::input_link::InputLinks;
 use crate::runtime::automation::ops::Sessions;
 use crate::runtime::automation::supervisor::Agents;
@@ -131,6 +132,7 @@ pub struct AppState {
     automation: Arc<Agents>,
     automation_input: Arc<InputLinks>,
     automation_sessions: Arc<Sessions>,
+    automation_api: ApiServer,
 }
 
 impl AppState {
@@ -175,6 +177,7 @@ impl AppState {
             automation: Arc::default(),
             automation_input: Arc::default(),
             automation_sessions: Arc::default(),
+            automation_api: ApiServer::default(),
         }
     }
 
@@ -191,6 +194,11 @@ impl AppState {
     /// Per-device automation state: the last screen an operation returned, and watchers.
     pub fn automation_sessions(&self) -> Arc<Sessions> {
         Arc::clone(&self.automation_sessions)
+    }
+
+    /// The local automation API server, while it is on.
+    pub fn automation_api(&self) -> &ApiServer {
+        &self.automation_api
     }
 
     /// Devices whose sound plays on the computer.

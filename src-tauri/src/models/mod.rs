@@ -1,4 +1,5 @@
 pub mod apps;
+pub mod automation;
 pub mod avd;
 pub mod console;
 pub mod controls;
@@ -16,6 +17,7 @@ pub mod tools;
 pub mod wireless;
 
 pub use apps::{AppInfo, AppInstallProgress, AppListResult, AppListSource, LabelSource};
+pub use automation::AutomationApiStatus;
 pub use avd::Avd;
 pub use console::{LogLine, LogStream, LogcatFilter, ShellEvent};
 pub use controls::{

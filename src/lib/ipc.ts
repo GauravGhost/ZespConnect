@@ -3,6 +3,7 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import type {
   AppInfo,
   AppListResult,
+  AutomationApiStatus,
   Avd,
   CaptureDirs,
   CrashReport,
@@ -290,6 +291,11 @@ export const ipc = {
     target: () => invoke<LauncherTarget>("launcher_target"),
     apps: (serial: string) => invoke<AppInfo[]>("launcher_apps", { serial }),
     hide: () => invoke<void>("hide_launcher"),
+  },
+
+  automation: {
+    apiStatus: () => invoke<AutomationApiStatus>("get_automation_api"),
+    setApi: (enabled: boolean) => invoke<AutomationApiStatus>("set_automation_api", { enabled }),
   },
 
   capture: {

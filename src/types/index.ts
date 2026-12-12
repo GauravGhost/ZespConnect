@@ -258,6 +258,14 @@ export interface LauncherStatus extends LauncherSettings {
   registered: boolean;
 }
 
+/** The local automation API that AI agents (over MCP), the CLI and scripts call. */
+export interface AutomationApiStatus {
+  enabled: boolean;
+  port: number | null;
+  /** The command to register with an MCP client such as Claude Code. */
+  mcpCommand: string;
+}
+
 /** The phone the launcher popup acts on. */
 export type LauncherTarget =
   | { kind: "ready"; serial: string; name: string }
