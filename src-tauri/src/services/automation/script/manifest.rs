@@ -180,6 +180,9 @@ impl Param {
         if !matches_type {
             return Err(self.invalid(format!("expected {}", self.kind.describe())));
         }
+        if self.kind == ParamKind::Number && !is_whole_number(value) {
+            return Err(self.invalid("must be a whole number".into()));
+        }
         self.check_range(value)
     }
 
@@ -211,6 +214,10 @@ impl ParamKind {
             ParamKind::TextList => "a list of text",
         }
     }
+}
+
+fn is_whole_number(value: &Value) -> bool {
+    value.as_f64().is_some_and(|number| number.fract() == 0.0)
 }
 
 fn is_point(value: &Value) -> bool {
@@ -393,8 +400,22 @@ mod tests {
             param("p", ParamKind::Point, Value::Null),
             param("l", ParamKind::TextList, Value::Null),
         ];
-        let given = json!({"n": 1.5, "t": "a", "b": false, "p": [0, 9], "l": ["a", "b"]});
+        let given = json!({"n": 15, "t": "a", "b": false, "p": [0, 9], "l": ["a", "b"]});
         assert_eq!(resolve_params(&params, &given).unwrap(), given);
+    }
+
+    #[test]
+    fn rejects_fractional_numbers() {
+        let mut interval = param("interval", ParamKind::Number, json!(100));
+        interval.label = "Interval".into();
+        let params = [interval];
+
+        let error = resolve_params(&params, &json!({"interval": 1.5}))
+            .unwrap_err()
+            .to_string();
+
+        assert_eq!(error, "Interval: must be a whole number");
+        assert!(resolve_params(&params, &json!({"interval": 2.0})).is_ok());
     }
 
     #[test]

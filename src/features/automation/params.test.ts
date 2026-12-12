@@ -57,6 +57,12 @@ describe("toArgs", () => {
     expect(toArgs([number], { n: "101" })).toEqual({ error: expect.stringContaining("Delay") });
   });
 
+  it("rejects numbers with a fraction", () => {
+    const number = param({ key: "n", label: "Delay", type: "number" });
+    expect(toArgs([number], { n: "1.5" })).toEqual({ error: "Delay: must be a whole number" });
+    expect(toArgs([number], { n: "2.0" })).toEqual({ args: { n: 2 } });
+  });
+
   it("splits text lists, trimming and dropping empties", () => {
     const list = param({ key: "l", type: "textList" });
     expect(toArgs([list], { l: " a, b ,, c ," })).toEqual({ args: { l: ["a", "b", "c"] } });

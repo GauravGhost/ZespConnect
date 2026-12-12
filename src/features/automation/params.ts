@@ -53,6 +53,9 @@ function parseNumber(param: ScriptParam, text: string): Parsed {
   if (trimmed === "" || !Number.isFinite(value)) {
     return { error: `${param.label}: enter a number` };
   }
+  if (!Number.isInteger(value)) {
+    return { error: `${param.label}: must be a whole number` };
+  }
   if (param.min !== null && value < param.min) {
     return { error: `${param.label}: must be at least ${param.min}` };
   }
