@@ -6,6 +6,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut};
 use crate::error::{AppError, Result};
 use crate::models::{AppInfo, LauncherAppsChanged, LauncherSettings, LauncherStatus};
 use crate::platform;
+use crate::runtime::hotkeys;
 use crate::services::{apps, launcher};
 use crate::state::AppState;
 use crate::util;
@@ -26,7 +27,7 @@ pub fn init(app: &AppHandle) {
         .ok()
         .flatten()
         .unwrap_or_default();
-    let registered = register(app, &settings).is_ok();
+    let registered = register(app, None, &settings).is_ok();
     state.set_launcher_settings(settings);
     state.set_launcher_registered(registered);
 }
@@ -47,9 +48,10 @@ pub fn save_settings(app: &AppHandle, settings: LauncherSettings) -> Result<Laun
     parse_shortcut(&settings.shortcut)?;
     let state = app.state::<AppState>();
     let previous = state.launcher_settings();
+    let registered_shortcut = registered_shortcut(&state);
 
-    if let Err(error) = register(app, &settings) {
-        let restored = register(app, &previous).is_ok();
+    if let Err(error) = register(app, registered_shortcut.as_deref(), &settings) {
+        let restored = register(app, registered_shortcut.as_deref(), &previous).is_ok();
         state.set_launcher_registered(restored);
         return Err(error);
     }
@@ -66,18 +68,46 @@ fn parse_shortcut(shortcut: &str) -> Result<Shortcut> {
         .map_err(|_| AppError::Invalid(format!("Not a valid hotkey: {shortcut}")))
 }
 
-/// Replace whatever is registered with `settings`' hotkey, or nothing when disabled.
-fn register(app: &AppHandle, settings: &LauncherSettings) -> Result<()> {
+/// The hotkey the launcher currently holds with the OS, if any.
+fn registered_shortcut(state: &AppState) -> Option<String> {
+    let settings = state.launcher_settings();
+    (settings.enabled && state.launcher_registered()).then_some(settings.shortcut)
+}
+
+/// Replace the launcher's `previous` hotkey with `settings`' hotkey, or nothing when disabled.
+/// Other hotkeys, such as the kill switch, are left alone.
+fn register(app: &AppHandle, previous: Option<&str>, settings: &LauncherSettings) -> Result<()> {
     let shortcuts = app.global_shortcut();
-    shortcuts
-        .unregister_all()
-        .map_err(|error| AppError::Other(error.to_string()))?;
-    if !settings.enabled {
-        return Ok(());
+    let wanted = if settings.enabled {
+        let wanted = parse_shortcut(&settings.shortcut)?;
+        if hotkeys::is_kill_switch(&settings.shortcut) {
+            return Err(in_use(&settings.shortcut));
+        }
+        Some(wanted)
+    } else {
+        None
+    };
+
+    let kill_switch_active = shortcuts.is_registered(hotkeys::kill_switch_shortcut());
+    for old in hotkeys::shortcuts_to_unregister(previous, kill_switch_active) {
+        let old = parse_shortcut(&old)?;
+        if shortcuts.is_registered(old) {
+            shortcuts
+                .unregister(old)
+                .map_err(|error| AppError::Other(error.to_string()))?;
+        }
     }
-    shortcuts
-        .register(parse_shortcut(&settings.shortcut)?)
-        .map_err(|_| AppError::Invalid(format!("{} is in use by another app", settings.shortcut)))
+
+    match wanted {
+        Some(wanted) => shortcuts
+            .register(wanted)
+            .map_err(|_| in_use(&settings.shortcut)),
+        None => Ok(()),
+    }
+}
+
+fn in_use(shortcut: &str) -> AppError {
+    AppError::Invalid(format!("{shortcut} is in use by another app"))
 }
 
 /// The apps to offer for `serial`, from the cache when there is one. The first call per phone each

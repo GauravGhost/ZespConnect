@@ -14,6 +14,7 @@ use crate::models::{RunInfo, RunLogLine, RunStatus, StartRun};
 use crate::runtime::automation::script::library::{Library, ScriptPackage};
 use crate::runtime::automation::script::run_thread::{self, RunJob};
 use crate::runtime::automation::script::stop::StopToken;
+use crate::runtime::hotkeys;
 use crate::services::automation::script::manifest::{resolve_params, Manifest};
 use crate::state::AppState;
 use crate::util::time::unix_now_millis;
@@ -189,6 +190,8 @@ fn launch(app: &AppHandle, request: StartRun, prepared: PreparedRun) -> Result<R
 /// Every run status change goes through here: the UI and the tray follow it.
 fn on_status_changed(app: &AppHandle, info: &RunInfo) {
     let _ = app.emit(EVENT_RUN_CHANGED, info);
+    let run_active = list(app).iter().any(|run| run.status.is_active());
+    hotkeys::sync_kill_switch(app, run_active);
     crate::tray::sync(app);
 }
 

@@ -3,6 +3,7 @@ use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::models::{Device, DeviceTransport};
+use crate::runtime::automation::script::runs;
 use crate::state::AppState;
 
 use super::actions;
@@ -11,6 +12,7 @@ pub(super) const ID_DASHBOARD: &str = "dashboard";
 pub(super) const ID_MIRROR_SCREEN: &str = "mirror:screen";
 pub(super) const ID_MIRROR_CAMERA: &str = "mirror:camera";
 pub(super) const ID_STOP_MIRRORS: &str = "mirror:stop-all";
+pub(super) const ID_STOP_AUTOMATION: &str = "automation:stop";
 pub(super) const ID_LAUNCHER: &str = "launcher";
 pub(super) const ID_MEDIA_PLAY_PAUSE: &str = "media:play-pause";
 pub(super) const ID_MEDIA_NEXT: &str = "media:next";
@@ -27,11 +29,12 @@ const DEVICE_PREFIX: &str = "device:";
 const NAV_PREFIX: &str = "nav:";
 
 /// The app's tabs as the frontend names them (see `src/app/navigation.ts`), in sidebar order.
-const TABS: [(&str, &str); 11] = [
+const TABS: [(&str, &str); 12] = [
     ("overview", "Overview"),
     ("features", "Features"),
     ("apps", "Apps"),
     ("mirror", "Mirror"),
+    ("automation", "Automation"),
     ("files", "Files"),
     ("processes", "Processes"),
     ("performance", "Performance"),
@@ -111,6 +114,14 @@ pub(super) fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         None::<&str>,
     )?;
 
+    let stop_automation = MenuItem::with_id(
+        app,
+        ID_STOP_AUTOMATION,
+        "Stop Automation",
+        is_automation_running(app),
+        None::<&str>,
+    )?;
+
     let go_to = build_go_to_submenu(app)?;
     let refresh = MenuItem::with_id(app, ID_REFRESH, "Refresh Devices", true, None::<&str>)?;
     let autostart = CheckMenuItem::with_id(
@@ -143,6 +154,7 @@ pub(super) fn build(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
         &clipboard,
         &separators[1],
         &stop_mirrors,
+        &stop_automation,
         &separators[2],
         &go_to,
         &refresh,
@@ -232,6 +244,10 @@ fn device_label(device: &Device) -> String {
     }
 }
 
+fn is_automation_running(app: &AppHandle) -> bool {
+    runs::list(app).iter().any(|run| run.status.is_active())
+}
+
 fn is_autostart_enabled(app: &AppHandle) -> bool {
     app.autolaunch().is_enabled().unwrap_or(false)
 }
@@ -245,6 +261,11 @@ mod tests {
         assert_eq!(tab_for("nav:files"), Some("files"));
         assert_eq!(tab_for("nav:unknown"), None);
         assert_eq!(tab_for("files"), None);
+    }
+
+    #[test]
+    fn tray_go_to_includes_automation() {
+        assert_eq!(tab_for("nav:automation"), Some("automation"));
     }
 
     #[test]

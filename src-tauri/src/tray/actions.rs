@@ -7,6 +7,7 @@ use crate::error::Result;
 use crate::models::{
     Device, LauncherTarget, MediaKey, MirrorKind, MirrorOptions, MirrorSessionSpec,
 };
+use crate::runtime::automation::script::runs;
 use crate::runtime::{
     clipboard_sync, launcher, mirror, mirror_session, now_playing, phone_audio, session_window,
     tracker,
@@ -102,6 +103,11 @@ pub(super) fn stop_all_mirrors(app: &AppHandle) {
         mirror::stop_all(&app);
         mirror_session::stop_all(&app);
     });
+}
+
+pub(super) fn stop_automation(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move { runs::stop_all(&app) });
 }
 
 pub(super) fn toggle_launcher(app: &AppHandle) {

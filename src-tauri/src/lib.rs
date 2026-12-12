@@ -12,7 +12,6 @@ pub mod util;
 use std::path::PathBuf;
 
 use tauri::{AppHandle, Manager};
-use tauri_plugin_global_shortcut::ShortcutState;
 
 use crate::runtime::session_window;
 use crate::state::AppState;
@@ -62,15 +61,11 @@ pub fn run() {
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             None,
         ))
-        // Only the launcher hotkey is ever registered, so any press toggles the launcher.
+        // The launcher hotkey and, while a script runs, the kill switch share this handler.
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
-                .with_handler(|app, _shortcut, event| {
-                    if event.state() == ShortcutState::Pressed {
-                        // Building a window inside an event handler deadlocks on Windows.
-                        let app = app.clone();
-                        tauri::async_runtime::spawn(async move { runtime::launcher::toggle(&app) });
-                    }
+                .with_handler(|app, shortcut, event| {
+                    runtime::hotkeys::pressed(app, shortcut, event.state());
                 })
                 .build(),
         )

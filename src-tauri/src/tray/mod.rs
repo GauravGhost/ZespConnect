@@ -63,6 +63,7 @@ fn handle_menu(app: &AppHandle, id: &str) {
         menu::ID_MIRROR_SCREEN => actions::open_mirror(app, MirrorKind::Mirror),
         menu::ID_MIRROR_CAMERA => actions::open_mirror(app, MirrorKind::Camera),
         menu::ID_STOP_MIRRORS => actions::stop_all_mirrors(app),
+        menu::ID_STOP_AUTOMATION => actions::stop_automation(app),
         menu::ID_LAUNCHER => actions::toggle_launcher(app),
         menu::ID_MEDIA_PLAY_PAUSE => actions::press_media_key(app, MediaKey::PlayPause),
         menu::ID_MEDIA_NEXT => actions::press_media_key(app, MediaKey::Next),
