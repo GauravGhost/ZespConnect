@@ -1,10 +1,8 @@
 //! Script runs: starting one on a phone, its status and log, stopping it, and resuming a
 //! resumable run when its phone comes back.
 
-use std::cell::RefCell;
 use std::collections::{HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -13,13 +11,9 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::error::{AppError, Result};
 use crate::models::{RunInfo, RunLogLine, RunStatus, StartRun};
-use crate::runtime::automation::ops;
-use crate::runtime::automation::script::engine::{run_script, ScriptError, ScriptJob};
-use crate::runtime::automation::script::files::{RotatingFile, Store};
-use crate::runtime::automation::script::host::{AppScriptHost, HostParts, ScriptHost};
 use crate::runtime::automation::script::library::{Library, ScriptPackage};
+use crate::runtime::automation::script::run_thread::{self, RunJob};
 use crate::runtime::automation::script::stop::StopToken;
-use crate::services::automation::action::ActError;
 use crate::services::automation::script::manifest::{resolve_params, Manifest};
 use crate::state::AppState;
 use crate::util::time::unix_now_millis;
@@ -33,12 +27,7 @@ const MAX_LOG_LINES: usize = 2000;
 const KEPT_FINISHED_RUNS: usize = 20;
 const RUNS_FOLDER: &str = "runs";
 const ACTIVE_FILE: &str = "active.json";
-const LOG_FILE: &str = "run.log";
 const AUDIT_FILE: &str = "audit.jsonl";
-const STATE_FILE: &str = "state.json";
-const SCRIPT_STACK_BYTES: usize = 8 << 20;
-const BYTES_PER_MB: usize = 1 << 20;
-const SECONDS_PER_MINUTE: u64 = 60;
 /// A fast script makes many actions a second; the UI only needs the count a few times a second.
 const ACTION_EMIT_INTERVAL: Duration = Duration::from_millis(500);
 const PHONE_BUSY: &str = "A script is already running on this phone";
@@ -73,64 +62,24 @@ struct RunEntry {
 
 /// How a run ended, as its status and the error text for a failed run.
 #[derive(Debug, PartialEq)]
-struct RunEnd {
-    status: RunStatus,
-    error: Option<String>,
+pub struct RunEnd {
+    pub status: RunStatus,
+    pub error: Option<String>,
 }
 
-/// What the script thread needs to carry out one run.
-struct RunJob {
-    app: AppHandle,
-    id: String,
-    serial: String,
+/// A request checked against its script: what a run needs before it can take the phone.
+struct PreparedRun {
     package: ScriptPackage,
     params: Value,
-    stop: StopToken,
 }
 
 pub fn init(app: &AppHandle) {
-    let runs = runs(app);
-    let records: Vec<StartRun> = match read_json(&runs.active_file()) {
-        Ok(records) => records.unwrap_or_default(),
-        Err(error) => {
-            eprintln!("script resume records could not be read: {error}");
-            Vec::new()
-        }
-    };
-    let mut registry = runs.lock();
-    registry.pending = records.clone();
-    registry.records = records;
+    runs(app).load_records();
 }
 
 pub fn start(app: &AppHandle, request: StartRun) -> Result<RunInfo> {
-    validate_serial(&request.serial)?;
-    let library = Library::new(&app.state::<AppState>().app_data_dir());
-    let package = library.load(&request.script)?;
-    if !library.is_approved(&package.manifest) {
-        return Err(AppError::Invalid(NOT_APPROVED.into()));
-    }
-    let params = resolve_params(&package.manifest.params, &request.params)?;
-    let (info, stop) = runs(app).begin(&package.manifest, request)?;
-    on_status_changed(app, &info);
-
-    let job = RunJob {
-        app: app.clone(),
-        id: info.id.clone(),
-        serial: info.serial.clone(),
-        package,
-        params,
-        stop,
-    };
-    let spawned = std::thread::Builder::new()
-        .name(format!("script-{}", info.script))
-        .stack_size(SCRIPT_STACK_BYTES)
-        .spawn(move || carry_out(job));
-    if let Err(error) = spawned {
-        let reason = format!("Could not start the script: {error}");
-        end_run(app, &info.id, RunEnd::failed(&reason), false);
-        return Err(AppError::Other(reason));
-    }
-    Ok(info)
+    let prepared = prepare(app, &request)?;
+    launch(app, request, prepared)
 }
 
 pub fn stop(app: &AppHandle, id: &str) -> Result<()> {
@@ -165,175 +114,82 @@ pub fn logs(app: &AppHandle, id: &str) -> Result<Vec<RunLogLine>> {
     Ok(entry.log.iter().cloned().collect())
 }
 
-/// Resumes the runs waiting for a phone that is now connected.
+/// Resumes the runs waiting for a phone that is now connected. A record that no longer fits
+/// its script (approval revoked, script deleted, params now invalid) is dropped for good.
 pub fn devices_changed(app: &AppHandle, connected: &[&str]) {
-    for request in runs(app).take_pending(connected) {
+    let runs = runs(app);
+    for request in runs.take_pending(connected) {
         let script = request.script.clone();
-        if let Err(error) = start(app, request) {
-            eprintln!("script {script} did not resume: {error}");
+        match prepare(app, &request) {
+            Err(error) => {
+                eprintln!("script {script} can no longer resume, dropping it: {error}");
+                runs.forget(&request.serial);
+            }
+            Ok(prepared) => {
+                if let Err(error) = launch(app, request, prepared) {
+                    eprintln!("script {script} did not resume: {error}");
+                }
+            }
         }
     }
+}
+
+pub(super) fn runs(app: &AppHandle) -> &Runs {
+    app.state::<AppState>().inner().runs()
+}
+
+pub(super) fn end_run(app: &AppHandle, id: &str, end: RunEnd, keep_record: bool) {
+    if let Some(info) = runs(app).finish(id, end, keep_record) {
+        on_status_changed(app, &info);
+    }
+}
+
+pub(super) fn record_line(app: &AppHandle, line: &RunLogLine) {
+    if let Ok(entry) = runs(app).lock().entry_mut(&line.id) {
+        push_line(&mut entry.log, line.clone());
+    }
+}
+
+pub(super) fn count_action(app: &AppHandle, id: &str) {
+    if let Some(info) = runs(app).count_action(id, Instant::now()) {
+        let _ = app.emit(EVENT_RUN_CHANGED, &info);
+    }
+}
+
+fn prepare(app: &AppHandle, request: &StartRun) -> Result<PreparedRun> {
+    validate_serial(&request.serial)?;
+    let library = Library::new(&app.state::<AppState>().app_data_dir());
+    let package = library.load(&request.script)?;
+    if !library.is_approved(&package.manifest) {
+        return Err(AppError::Invalid(NOT_APPROVED.into()));
+    }
+    let params = resolve_params(&package.manifest.params, &request.params)?;
+    Ok(PreparedRun { package, params })
+}
+
+fn launch(app: &AppHandle, request: StartRun, prepared: PreparedRun) -> Result<RunInfo> {
+    let (info, stop) = runs(app).begin(&prepared.package.manifest, request)?;
+    on_status_changed(app, &info);
+    let job = RunJob {
+        app: app.clone(),
+        id: info.id.clone(),
+        serial: info.serial.clone(),
+        package: prepared.package,
+        params: prepared.params,
+        stop,
+    };
+    if let Err(error) = run_thread::spawn(job) {
+        let reason = format!("Could not start the script: {error}");
+        end_run(app, &info.id, RunEnd::failed(&reason), false);
+        return Err(AppError::Other(reason));
+    }
+    Ok(info)
 }
 
 /// Every run status change goes through here: the UI and the tray follow it.
 fn on_status_changed(app: &AppHandle, info: &RunInfo) {
     let _ = app.emit(EVENT_RUN_CHANGED, info);
     crate::tray::sync(app);
-}
-
-fn runs(app: &AppHandle) -> &Runs {
-    app.state::<AppState>().inner().runs()
-}
-
-/// Runs on the script thread from start to end.
-fn carry_out(job: RunJob) {
-    let logger = Rc::new(RunLogger::open(&job));
-    let manifest = &job.package.manifest;
-    logger.write(&format!(
-        "Started {} {} on {}",
-        manifest.title, manifest.version, job.serial
-    ));
-    let mut watchers: Vec<String> = manifest
-        .watchers
-        .iter()
-        .map(|watcher| watcher.name.clone())
-        .collect();
-    let (end, keep_record) = match install_watchers(&job) {
-        Ok(()) => run_on_host(&job, &logger, &mut watchers),
-        Err(error) => (RunEnd::failed(&error.to_string()), false),
-    };
-    remove_watchers(&job, &watchers);
-    logger.write(&end.describe());
-    end_run(&job.app, &job.id, end, keep_record);
-}
-
-/// Runs the script and says how it ended and whether to keep its resume record. Adds the
-/// watchers the script left behind to `watchers`.
-fn run_on_host(job: &RunJob, logger: &Rc<RunLogger>, watchers: &mut Vec<String>) -> (RunEnd, bool) {
-    let manifest = &job.package.manifest;
-    let host = match build_host(job, logger) {
-        Ok(host) => Rc::new(host),
-        Err(error) => return (RunEnd::failed(&error.to_string()), false),
-    };
-    let outcome = run_script(ScriptJob {
-        source: &job.package.source,
-        params: job.params.clone(),
-        memory_bytes: manifest.limits.memory_mb as usize * BYTES_PER_MB,
-        deadline: manifest.limits.max_run_minutes.map(|minutes| {
-            Instant::now() + Duration::from_secs(u64::from(minutes) * SECONDS_PER_MINUTE)
-        }),
-        stop: job.stop.clone(),
-        host: Rc::clone(&host) as Rc<dyn ScriptHost>,
-    });
-    watchers.extend(host.registered_watchers());
-    let keep_record = keep_resume_record(manifest.resumable, &outcome, host.last_error().as_ref());
-    (
-        status_for_outcome(&outcome, manifest.limits.max_run_minutes),
-        keep_record,
-    )
-}
-
-fn build_host(job: &RunJob, logger: &Rc<RunLogger>) -> Result<AppScriptHost> {
-    let manifest = &job.package.manifest;
-    let script_dir = runs(&job.app).script_dir(&manifest.name);
-    let on_log = {
-        let logger = Rc::clone(logger);
-        Box::new(move |line: String| logger.write(&line))
-    };
-    let on_action = {
-        let app = job.app.clone();
-        let id = job.id.clone();
-        Box::new(move || {
-            if let Some(info) = runs(&app).count_action(&id, Instant::now()) {
-                let _ = app.emit(EVENT_RUN_CHANGED, &info);
-            }
-        })
-    };
-    Ok(AppScriptHost::new(HostParts {
-        app: job.app.clone(),
-        serial: job.serial.clone(),
-        permissions: manifest.permissions.clone(),
-        actions_per_minute: manifest.limits.actions_per_minute,
-        stop: job.stop.clone(),
-        store: Store::open(script_dir.join(STATE_FILE))?,
-        audit: RotatingFile::open(runs(&job.app).audit_file(&manifest.name))?,
-        on_log,
-        on_action,
-    }))
-}
-
-fn install_watchers(job: &RunJob) -> Result<()> {
-    tauri::async_runtime::handle().block_on(async {
-        for watcher in &job.package.manifest.watchers {
-            ops::watch(&job.app, &job.serial, watcher.clone()).await?;
-        }
-        Ok(())
-    })
-}
-
-/// Watchers are shared per phone, so a run's watchers would keep acting after it ended.
-fn remove_watchers(job: &RunJob, names: &[String]) {
-    tauri::async_runtime::handle().block_on(async {
-        for name in names {
-            ops::unwatch(&job.app, &job.serial, name).await;
-        }
-    });
-}
-
-fn end_run(app: &AppHandle, id: &str, end: RunEnd, keep_record: bool) {
-    if let Some(info) = runs(app).finish(id, end, keep_record) {
-        on_status_changed(app, &info);
-    }
-}
-
-/// Writes a run's log lines to its ring buffer, the script's log file and the UI.
-struct RunLogger {
-    app: AppHandle,
-    id: String,
-    file: RefCell<Option<RotatingFile>>,
-}
-
-impl RunLogger {
-    fn open(job: &RunJob) -> Self {
-        let path = runs(&job.app)
-            .script_dir(&job.package.manifest.name)
-            .join(LOG_FILE);
-        let logger = Self {
-            app: job.app.clone(),
-            id: job.id.clone(),
-            file: RefCell::new(None),
-        };
-        match RotatingFile::open(path) {
-            Ok(file) => *logger.file.borrow_mut() = Some(file),
-            Err(error) => logger.write(&format!("Could not open the log file: {error}")),
-        }
-        logger
-    }
-
-    fn write(&self, text: &str) {
-        let line = RunLogLine {
-            id: self.id.clone(),
-            at: unix_now_millis(),
-            text: text.to_string(),
-        };
-        self.write_to_file(&line);
-        runs(&self.app).push_log(&line);
-        let _ = self.app.emit(EVENT_RUN_LOG, &line);
-    }
-
-    fn write_to_file(&self, line: &RunLogLine) {
-        let mut file = self.file.borrow_mut();
-        let Some(writer) = file.as_mut() else {
-            return;
-        };
-        let text = format!("{} {} {}", line.at, line.id, line.text);
-        if writer.append_line(&text).is_err() {
-            // One failure is enough to report; the ring buffer and the UI still get every line.
-            *file = None;
-            drop(file);
-            self.write("Could not write the log file; later lines are not saved");
-        }
-    }
 }
 
 impl Runs {
@@ -345,7 +201,7 @@ impl Runs {
     }
 
     /// Where a script's log, audit and store live.
-    fn script_dir(&self, script: &str) -> PathBuf {
+    pub fn script_dir(&self, script: &str) -> PathBuf {
         self.runs_dir.join(script)
     }
 
@@ -363,6 +219,21 @@ impl Runs {
         self.registry.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    /// Reads the resume records the last launch left, all waiting for their phones.
+    fn load_records(&self) {
+        let records: Vec<StartRun> = match read_json(&self.active_file()) {
+            Ok(records) => records.unwrap_or_default(),
+            Err(error) => {
+                eprintln!("script resume records could not be read: {error}");
+                Vec::new()
+            }
+        };
+        let mut registry = self.lock();
+        registry.pending = records.clone();
+        registry.records = records;
+    }
+
+    /// A new run supersedes whatever was recorded or waiting for the phone.
     fn begin(&self, manifest: &Manifest, request: StartRun) -> Result<(RunInfo, StopToken)> {
         let mut registry = self.lock();
         let infos: Vec<RunInfo> = registry
@@ -382,13 +253,16 @@ impl Runs {
             actions: 0,
             error: None,
         };
+        registry
+            .pending
+            .retain(|pending| pending.serial != request.serial);
+        let had_record = registry.forget_record(&request.serial);
         if manifest.resumable {
-            registry.forget_record(&request.serial);
             registry.records.push(request);
+        }
+        if had_record || manifest.resumable {
             // Resuming is a convenience; a run whose record could not be saved still runs.
-            if let Err(error) = self.save_records(&registry.records) {
-                eprintln!("script resume record could not be saved: {error}");
-            }
+            self.save_records(&registry.records);
         }
         let entry = RunEntry::new(info.clone());
         let stop = entry.stop.clone();
@@ -406,9 +280,7 @@ impl Runs {
         let mut registry = self.lock();
         registry.pending.clear();
         registry.records.clear();
-        if let Err(error) = self.save_records(&registry.records) {
-            eprintln!("script resume records could not be cleared: {error}");
-        }
+        self.save_records(&registry.records);
         registry
             .entries
             .iter_mut()
@@ -426,17 +298,18 @@ impl Runs {
         if keep_record {
             registry.queue_resume(&info.serial);
         } else if registry.forget_record(&info.serial) {
-            if let Err(error) = self.save_records(&registry.records) {
-                eprintln!("script resume records could not be saved: {error}");
-            }
+            self.save_records(&registry.records);
         }
         prune_finished(&mut registry.entries);
         Some(info)
     }
 
-    fn push_log(&self, line: &RunLogLine) {
-        if let Ok(entry) = self.lock().entry_mut(&line.id) {
-            push_line(&mut entry.log, line.clone());
+    /// Drops the phone's resume record, waiting or not.
+    fn forget(&self, serial: &str) {
+        let mut registry = self.lock();
+        registry.pending.retain(|pending| pending.serial != serial);
+        if registry.forget_record(serial) {
+            self.save_records(&registry.records);
         }
     }
 
@@ -469,8 +342,11 @@ impl Runs {
         ready
     }
 
-    fn save_records(&self, records: &[StartRun]) -> Result<()> {
-        write_json(&self.active_file(), &records)
+    /// A failed save only costs a resume, so it is reported rather than returned.
+    fn save_records(&self, records: &[StartRun]) {
+        if let Err(error) = write_json(&self.active_file(), &records) {
+            eprintln!("script resume records could not be saved: {error}");
+        }
     }
 }
 
@@ -531,7 +407,7 @@ impl RunEntry {
 }
 
 impl RunEnd {
-    fn failed(reason: &str) -> Self {
+    pub fn failed(reason: &str) -> Self {
         Self {
             status: RunStatus::Failed,
             error: Some(reason.to_string()),
@@ -539,7 +415,7 @@ impl RunEnd {
     }
 
     /// The run's last log line.
-    fn describe(&self) -> String {
+    pub fn describe(&self) -> String {
         match (&self.status, &self.error) {
             (RunStatus::Failed, Some(error)) => format!("Failed: {error}"),
             (RunStatus::Stopped, _) => "Stopped".into(),
@@ -576,36 +452,6 @@ fn prune_finished(entries: &mut Vec<RunEntry>) {
     });
 }
 
-fn status_for_outcome(
-    outcome: &std::result::Result<(), ScriptError>,
-    max_run_minutes: Option<u32>,
-) -> RunEnd {
-    match (outcome, max_run_minutes) {
-        (Ok(()), _) => RunEnd {
-            status: RunStatus::Finished,
-            error: None,
-        },
-        (Err(ScriptError::Stopped), _) => RunEnd {
-            status: RunStatus::Stopped,
-            error: None,
-        },
-        (Err(ScriptError::TimedOut), Some(minutes)) => {
-            RunEnd::failed(&format!("Reached the {minutes} minute limit"))
-        }
-        (Err(error), _) => RunEnd::failed(&error.to_string()),
-    }
-}
-
-/// A resumable run that ended because its phone went away starts again when the phone returns.
-fn keep_resume_record(
-    resumable: bool,
-    outcome: &std::result::Result<(), ScriptError>,
-    last_error: Option<&ActError>,
-) -> bool {
-    let ended_on_error = matches!(outcome, Err(error) if *error != ScriptError::Stopped);
-    resumable && ended_on_error && matches!(last_error, Some(ActError::DeviceGone { .. }))
-}
-
 fn check_free(active: &[RunInfo], serial: &str) -> Result<()> {
     let busy = active
         .iter()
@@ -618,13 +464,10 @@ fn check_free(active: &[RunInfo], serial: &str) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use std::rc::Rc;
-
     use serde_json::json;
 
     use super::*;
-    use crate::runtime::automation::script::engine::{run_script, ScriptJob};
-    use crate::runtime::automation::script::host::fake::FakeHost;
+    use crate::services::automation::script::manifest;
 
     fn run_info(id: &str, serial: &str, status: RunStatus) -> RunInfo {
         RunInfo {
@@ -640,10 +483,45 @@ mod tests {
         }
     }
 
-    fn device_gone() -> ActError {
-        ActError::DeviceGone {
-            reason: "The phone disconnected".into(),
+    fn temp_runs() -> Runs {
+        Runs::new(&std::env::temp_dir().join(format!("zesp-script-runs-{}", uuid::Uuid::new_v4())))
+    }
+
+    fn manifest(name: &str, resumable: bool) -> Manifest {
+        manifest::parse(&format!(
+            r#"{{"name":"{name}","title":"T","description":"D","version":"1.0.0",
+                "permissions":[],"params":[],"resumable":{resumable}}}"#
+        ))
+        .unwrap()
+    }
+
+    fn request(script: &str, serial: &str) -> StartRun {
+        StartRun {
+            script: script.into(),
+            serial: serial.into(),
+            params: json!({}),
         }
+    }
+
+    fn saved_records(runs: &Runs) -> Vec<StartRun> {
+        read_json(&runs.active_file()).unwrap().unwrap_or_default()
+    }
+
+    fn save_previous_launch(runs: &Runs, records: &[StartRun]) {
+        std::fs::create_dir_all(&runs.runs_dir).unwrap();
+        write_json(&runs.active_file(), &records).unwrap();
+        runs.load_records();
+    }
+
+    fn device_gone_end() -> RunEnd {
+        RunEnd::failed("The phone disconnected")
+    }
+
+    fn begin_resumable(runs: &Runs, serial: &str) -> String {
+        let (info, _) = runs
+            .begin(&manifest("farm", true), request("farm", serial))
+            .unwrap();
+        info.id
     }
 
     #[test]
@@ -684,61 +562,6 @@ mod tests {
     }
 
     #[test]
-    fn status_for_outcome_names_how_the_run_ended() {
-        assert_eq!(
-            status_for_outcome(&Ok(()), Some(30)),
-            RunEnd {
-                status: RunStatus::Finished,
-                error: None
-            }
-        );
-        assert_eq!(
-            status_for_outcome(&Err(ScriptError::Stopped), Some(30)),
-            RunEnd {
-                status: RunStatus::Stopped,
-                error: None
-            }
-        );
-        assert_eq!(
-            status_for_outcome(&Err(ScriptError::TimedOut), Some(30)),
-            RunEnd::failed("Reached the 30 minute limit")
-        );
-        let thrown = ScriptError::Thrown {
-            message: "Error: no button".into(),
-            stack: None,
-        };
-        assert_eq!(
-            status_for_outcome(&Err(thrown), None),
-            RunEnd::failed("Error: no button")
-        );
-    }
-
-    #[test]
-    fn keeps_resume_record_after_device_gone() {
-        let host = Rc::new(FakeHost::replying(Err(device_gone())));
-        let outcome = run_script(ScriptJob {
-            source: r#"tap({ text: "Like" });"#,
-            params: json!({}),
-            memory_bytes: 64 << 20,
-            deadline: None,
-            stop: StopToken::default(),
-            host,
-        });
-        assert!(outcome.is_err());
-
-        assert!(keep_resume_record(true, &outcome, Some(&device_gone())));
-        assert!(!keep_resume_record(false, &outcome, Some(&device_gone())));
-        assert!(!keep_resume_record(
-            true,
-            &outcome,
-            Some(&ActError::failed("no button"))
-        ));
-        assert!(!keep_resume_record(true, &outcome, None));
-        // The script caught the error and finished on its own.
-        assert!(!keep_resume_record(true, &Ok(()), Some(&device_gone())));
-    }
-
-    #[test]
     fn second_run_on_a_phone_is_refused() {
         let active = [
             run_info("one", "phone-a", RunStatus::Running),
@@ -752,5 +575,122 @@ mod tests {
         );
         assert!(check_free(&active, "phone-b").is_ok());
         assert!(check_free(&active, "phone-c").is_ok());
+    }
+
+    #[test]
+    fn a_resumable_run_is_recorded_while_it_runs() {
+        let runs = temp_runs();
+
+        begin_resumable(&runs, "phone");
+
+        assert_eq!(saved_records(&runs), [request("farm", "phone")]);
+        assert!(runs
+            .begin(&manifest("farm", true), request("farm", "phone"))
+            .is_err());
+    }
+
+    #[test]
+    fn finishing_with_the_record_kept_queues_a_resume() {
+        let runs = temp_runs();
+        let id = begin_resumable(&runs, "phone");
+
+        runs.finish(&id, device_gone_end(), true);
+
+        assert_eq!(saved_records(&runs), [request("farm", "phone")]);
+        assert_eq!(runs.take_pending(&["phone"]), [request("farm", "phone")]);
+    }
+
+    #[test]
+    fn a_second_device_gone_in_one_launch_waits_for_the_next_launch() {
+        let runs = temp_runs();
+        let first = begin_resumable(&runs, "phone");
+        runs.finish(&first, device_gone_end(), true);
+        assert_eq!(runs.take_pending(&["phone"]).len(), 1);
+
+        let resumed = begin_resumable(&runs, "phone");
+        runs.finish(&resumed, device_gone_end(), true);
+
+        assert!(runs.take_pending(&["phone"]).is_empty());
+        assert_eq!(saved_records(&runs), [request("farm", "phone")]);
+    }
+
+    #[test]
+    fn a_run_that_ends_otherwise_forgets_its_record() {
+        let runs = temp_runs();
+        let id = begin_resumable(&runs, "phone");
+
+        let stopped = RunEnd {
+            status: RunStatus::Stopped,
+            error: None,
+        };
+        let info = runs.finish(&id, stopped, false).unwrap();
+
+        assert_eq!(info.status, RunStatus::Stopped);
+        assert!(saved_records(&runs).is_empty());
+        assert!(runs.take_pending(&["phone"]).is_empty());
+    }
+
+    #[test]
+    fn stop_all_stops_runs_and_empties_the_records() {
+        let runs = temp_runs();
+        save_previous_launch(&runs, &[request("farm", "phone-b")]);
+        begin_resumable(&runs, "phone-a");
+
+        let stopping = runs.stop_all();
+
+        assert_eq!(stopping.len(), 1);
+        assert_eq!(stopping[0].status, RunStatus::Stopping);
+        assert!(saved_records(&runs).is_empty());
+        assert!(runs.take_pending(&["phone-a", "phone-b"]).is_empty());
+    }
+
+    #[test]
+    fn begin_replaces_the_phone_record_and_its_pending_resume() {
+        let runs = temp_runs();
+        save_previous_launch(
+            &runs,
+            &[request("old", "phone"), request("farm", "other-phone")],
+        );
+
+        runs.begin(&manifest("new", true), request("new", "phone"))
+            .unwrap();
+
+        assert_eq!(
+            saved_records(&runs),
+            [request("farm", "other-phone"), request("new", "phone")]
+        );
+        assert!(runs.take_pending(&["phone"]).is_empty());
+    }
+
+    #[test]
+    fn a_run_that_cannot_resume_drops_the_phone_record() {
+        let runs = temp_runs();
+        save_previous_launch(&runs, &[request("old", "phone")]);
+
+        runs.begin(&manifest("plain", false), request("plain", "phone"))
+            .unwrap();
+
+        assert!(saved_records(&runs).is_empty());
+    }
+
+    #[test]
+    fn take_pending_takes_only_connected_phones() {
+        let runs = temp_runs();
+        save_previous_launch(&runs, &[request("farm", "a"), request("farm", "b")]);
+
+        assert_eq!(runs.take_pending(&["a", "c"]), [request("farm", "a")]);
+        assert!(runs.take_pending(&["a"]).is_empty());
+        assert_eq!(runs.take_pending(&["b"]), [request("farm", "b")]);
+    }
+
+    #[test]
+    fn forgetting_a_stale_record_rewrites_active_json() {
+        let runs = temp_runs();
+        save_previous_launch(&runs, &[request("gone", "a"), request("farm", "b")]);
+
+        runs.forget("a");
+
+        assert_eq!(saved_records(&runs), [request("farm", "b")]);
+        assert_eq!(runs.take_pending(&["a", "b"]), [request("farm", "b")]);
     }
 }

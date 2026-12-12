@@ -97,6 +97,8 @@ pub fn run() {
                 tauri::async_runtime::block_on(runtime::tools::resolve(&app.state::<AppState>()));
             app.state::<AppState>().set_tools(status);
 
+            // Resume records must be loaded before the tracker reports the first device list.
+            runtime::automation::script::runs::init(app.handle());
             let handle = app.handle().clone();
             let tracker = runtime::tracker::spawn(handle.clone());
             handle.state::<AppState>().set_tracker(tracker);
@@ -107,7 +109,6 @@ pub fn run() {
             tray::build(app.handle())?;
             runtime::launcher::init(app.handle());
             runtime::automation::api_server::init(app.handle());
-            runtime::automation::script::runs::init(app.handle());
 
             // Check for newer adb/scrcpy in the background; the UI polls the
             // status, so it just fills in once the request returns.

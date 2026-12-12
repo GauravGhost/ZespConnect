@@ -15,5 +15,6 @@ pub mod engine;
 pub mod files;
 pub mod host;
 pub mod library;
+pub mod run_thread;
 pub mod runs;
 pub mod stop;
