@@ -110,7 +110,7 @@ Stop and the kill switch cannot be caught: a `try`/`catch` around a loop does no
 - Memory: `limits.memoryMb`, default 64 MB. Stack: 1 MB.
 - Time: `limits.maxRunMinutes`, when set; the run fails when it is reached.
 - Actions: `limits.actionsPerMinute`; operations over the limit wait.
-- Stop on the page, the tray and the kill switch (`Cmd+Option+Esc` on macOS, `Ctrl+Alt+Esc` elsewhere) take effect within milliseconds, including inside `while (true) {}` and during `sleep`. The kill switch stops every run, and is registered only while a run is active.
+- Stop on the page, the tray and the kill switch (`Cmd+Option+Shift+K` on macOS, `Ctrl+Alt+Shift+K` elsewhere) take effect within milliseconds, including inside `while (true) {}` and during `sleep`. The kill switch stops every run, and is registered only while a run is active.
 - Logs: the last 2000 lines per run are kept in memory. `runs/<script>/run.log` rotates at 1 MB and keeps 5 files. "Show audit log" reveals `runs/<script>/audit.jsonl`, a record of every operation the script made.
 
 ## Store and resume

@@ -9,7 +9,7 @@ use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use crate::runtime::automation::script::runs;
 use crate::runtime::launcher;
 
-pub const KILL_SWITCH: &str = "CommandOrControl+Alt+Escape";
+pub const KILL_SWITCH: &str = "CommandOrControl+Alt+Shift+K";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HotkeyAction {
@@ -123,7 +123,7 @@ mod tests {
 
     #[test]
     fn recognizes_the_kill_switch_combo_however_it_is_spelled() {
-        assert!(is_kill_switch("CommandOrControl+Alt+Escape"));
+        assert!(is_kill_switch("CommandOrControl+Alt+Shift+K"));
         assert!(!is_kill_switch("CommandOrControl+Shift+Space"));
         assert!(!is_kill_switch("not a hotkey"));
     }

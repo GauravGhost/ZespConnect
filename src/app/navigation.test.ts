@@ -53,7 +53,7 @@ describe("shortcutLabel", () => {
 
 describe("killSwitchLabel", () => {
   it("labels the kill switch for the platform", () => {
-    expect(killSwitchLabel(true)).toBe("⌘⌥Esc");
-    expect(killSwitchLabel(false)).toBe("Ctrl+Alt+Esc");
+    expect(killSwitchLabel(true)).toBe("⌘⌥⇧K");
+    expect(killSwitchLabel(false)).toBe("Ctrl+Alt+Shift+K");
   });
 });

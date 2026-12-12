@@ -42,38 +42,46 @@ function sortNewestFirst(runs: RunInfo[]): RunInfo[] {
   return [...runs].sort((a, b) => b.startedAt - a.startedAt);
 }
 
-/** The log of one run: what the backend kept, then the lines that arrive while it is shown. */
+/**
+ * The log of one run: what the backend kept, then the lines that arrive while it is shown.
+ * The listener is registered before the stored log is read, and lines that arrive meanwhile
+ * are held back and merged in, so none falls in the gap.
+ */
 export function useRunLog(id: string | null): RunLogLine[] {
-  const [lines, setLines] = useState<RunLogLine[]>([]);
-
-  useBackendEvents(
-    (track) => {
-      if (!id) return;
-      track(
-        events.automationRunLog((event) => {
-          if (event.payload.id === id) setLines((current) => appendLine(current, event.payload));
-        }),
-      );
-    },
-    [id],
-  );
+  const [log, setLog] = useState<{ id: string | null; lines: RunLogLine[] }>({ id, lines: [] });
 
   useEffect(() => {
-    setLines([]);
     if (!id) return;
     let current = true;
-    ipc.automation
-      .logs(id)
-      .then((stored) => {
-        if (current) setLines((live) => mergeStored(stored, live));
+    let loaded = false;
+    const early: RunLogLine[] = [];
+    let unlisten: (() => void) | undefined;
+
+    const onLine = (line: RunLogLine) => {
+      if (!current || line.id !== id) return;
+      if (loaded) setLog((log) => ({ id, lines: appendLine(log.lines, line) }));
+      else early.push(line);
+    };
+
+    events
+      .automationRunLog((event) => onLine(event.payload))
+      .then(async (stop) => {
+        if (!current) return stop();
+        unlisten = stop;
+        const stored = await ipc.automation.logs(id);
+        if (!current) return;
+        loaded = true;
+        setLog({ id, lines: mergeStored(stored, early) });
       })
       .catch((error) => toast.error(errorMessage(error)));
+
     return () => {
       current = false;
+      unlisten?.();
     };
   }, [id]);
 
-  return lines;
+  return log.id === id ? log.lines : [];
 }
 
 function appendLine(lines: RunLogLine[], line: RunLogLine): RunLogLine[] {

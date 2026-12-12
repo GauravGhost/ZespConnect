@@ -39,7 +39,7 @@ export function AutomationPanel() {
   const activeOnPhone = runs.find((run) => run.serial === serial && isActive(run)) ?? null;
   const viewedRun = pickViewedRun(scriptRuns, viewedRunId, activeOnPhone);
   const lines = useRunLog(viewedRun?.id ?? null);
-  const anyActive = runs.some(isActive);
+  const activeRuns = runs.filter(isActive);
 
   if (isLoading || !scripts) {
     return (
@@ -64,39 +64,42 @@ export function AutomationPanel() {
         />
       </div>
       <div className="min-h-0 space-y-4 overflow-y-auto p-4">
+        {activeRuns.length > 0 ? (
+          <Section
+            title="Running"
+            action={
+              <Button variant="destructive" size="sm" onClick={() => stopAll.mutate()}>
+                <OctagonX />
+                Stop all ({killSwitchLabel(IS_MAC)})
+              </Button>
+            }
+          >
+            {activeRuns.map((run) => (
+              <ActiveRunCard
+                key={run.id}
+                run={run}
+                stopping={stopRun.isPending}
+                onStop={() => stopRun.mutate(run.id)}
+              />
+            ))}
+          </Section>
+        ) : null}
         {script && !script.error ? (
           <>
-            <Section
-              title={script.title}
-              action={
-                anyActive ? (
-                  <Button variant="destructive" size="sm" onClick={() => stopAll.mutate()}>
-                    <OctagonX />
-                    Stop all ({killSwitchLabel(IS_MAC)})
-                  </Button>
-                ) : null
-              }
-            >
+            <Section title={script.title}>
               <ScriptDetail
-                key={script.name}
+                key={`${script.name}:${JSON.stringify(script.params)}`}
                 script={script}
                 serial={serial}
                 phoneBusy={activeOnPhone !== null}
                 onStarted={(run) => setViewedRunId(run.id)}
               />
-              {activeOnPhone ? (
-                <ActiveRunCard
-                  run={activeOnPhone}
-                  stopping={stopRun.isPending}
-                  onStop={() => stopRun.mutate(activeOnPhone.id)}
-                />
-              ) : null}
             </Section>
             <Section
               title="Log"
               action={<AuditButton onClick={() => folder.revealAudit.mutate(script.name)} />}
             >
-              <RunLog lines={lines} />
+              <RunLog key={viewedRun?.id} lines={lines} />
               <RecentRuns
                 runs={scriptRuns}
                 viewedId={viewedRun?.id ?? null}

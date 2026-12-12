@@ -176,5 +176,5 @@ export function shortcutLabel(item: NavItem, isMac: boolean): string {
 
 /** The hotkey that stops every script run, as the platform labels it. */
 export function killSwitchLabel(isMac: boolean): string {
-  return isMac ? "⌘⌥Esc" : "Ctrl+Alt+Esc";
+  return isMac ? "⌘⌥⇧K" : "Ctrl+Alt+Shift+K";
 }
