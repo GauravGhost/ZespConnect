@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::collections::HashMap;
 
 use crate::error::{AppError, Result};
+use crate::models::ScriptSummary;
 use crate::services::automation::script::manifest::{self, Manifest};
 use crate::services::automation::script::permission::Permission;
 use crate::util::{read_json, write_json};
@@ -58,6 +59,11 @@ impl Library {
         }
     }
 
+    /// The folder holding the user's script packages.
+    pub fn folder(&self) -> &Path {
+        &self.scripts_dir
+    }
+
     /// Built-ins first, then the user's folders by name. A broken folder is listed with its
     /// error instead of failing the whole list.
     pub fn list(&self) -> Vec<std::result::Result<ScriptPackage, BrokenPackage>> {
@@ -69,6 +75,17 @@ impl Library {
                 .map_err(|error| (folder, error.to_string()))
         });
         builtins.chain(user_scripts).collect()
+    }
+
+    /// The scripts as the scripts page shows them, in [`Library::list`] order.
+    pub fn summaries(&self) -> Vec<ScriptSummary> {
+        self.list()
+            .into_iter()
+            .map(|entry| match entry {
+                Ok(package) => self.summarize(package),
+                Err((folder, error)) => broken_summary(folder, error),
+            })
+            .collect()
     }
 
     pub fn load(&self, name: &str) -> Result<ScriptPackage> {
@@ -98,6 +115,23 @@ impl Library {
         let mut approvals = self.read_approvals();
         approvals.insert(manifest.name.clone(), manifest.permissions.clone());
         write_json(&self.approvals_file, &approvals)
+    }
+
+    fn summarize(&self, package: ScriptPackage) -> ScriptSummary {
+        let approved = self.is_approved(&package.manifest);
+        let manifest = package.manifest;
+        ScriptSummary {
+            name: manifest.name,
+            title: manifest.title,
+            description: manifest.description,
+            version: manifest.version,
+            permissions: manifest.permissions,
+            params: manifest.params,
+            builtin: package.builtin,
+            approved,
+            resumable: manifest.resumable,
+            error: None,
+        }
     }
 
     fn read_approvals(&self) -> HashMap<String, Vec<Permission>> {
@@ -141,6 +175,21 @@ impl Library {
             source,
             builtin: false,
         })
+    }
+}
+
+fn broken_summary(folder: String, error: String) -> ScriptSummary {
+    ScriptSummary {
+        name: folder.clone(),
+        title: folder,
+        description: String::new(),
+        version: String::new(),
+        permissions: Vec::new(),
+        params: Vec::new(),
+        builtin: false,
+        approved: false,
+        resumable: false,
+        error: Some(error),
     }
 }
 
@@ -265,6 +314,41 @@ mod tests {
         assert!(errors[0].1.contains("Invalid manifest"), "{}", errors[0].1);
         assert!(errors[1].1.contains("main.js"), "{}", errors[1].1);
         assert!(errors[2].1.contains("folder name"), "{}", errors[2].1);
+    }
+
+    #[test]
+    fn summaries_show_broken_packages_beside_working_ones() {
+        let app_data = temp_app_data();
+        write_package(&app_data, "bad-json", Some("{nope"), Some(""));
+        write_package(
+            &app_data,
+            "mine",
+            Some(&manifest_json("mine", r#"["input"]"#)),
+            Some(""),
+        );
+        let library = Library::new(&app_data);
+        library
+            .approve(&manifest_named("mine", r#"["input"]"#))
+            .unwrap();
+
+        let summaries = library.summaries();
+
+        assert_eq!(summaries.len(), BUILTINS.len() + 2);
+        let broken = &summaries[BUILTINS.len()];
+        assert_eq!(broken.name, "bad-json");
+        assert_eq!(broken.title, "bad-json");
+        assert!(!broken.approved);
+        assert!(broken
+            .error
+            .as_deref()
+            .unwrap()
+            .contains("Invalid manifest"));
+        let mine = &summaries[BUILTINS.len() + 1];
+        assert_eq!(mine.title, "T");
+        assert_eq!(mine.permissions, [Permission::Input]);
+        assert!(mine.approved);
+        assert!(!mine.builtin);
+        assert_eq!(mine.error, None);
     }
 
     #[test]

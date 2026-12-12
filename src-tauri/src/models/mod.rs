@@ -17,7 +17,9 @@ pub mod tools;
 pub mod wireless;
 
 pub use apps::{AppInfo, AppInstallProgress, AppListResult, AppListSource, LabelSource};
-pub use automation::AutomationApiStatus;
+pub use automation::{
+    AutomationApiStatus, RunInfo, RunLogLine, RunStatus, ScriptSummary, StartRun,
+};
 pub use avd::Avd;
 pub use console::{LogLine, LogStream, LogcatFilter, ShellEvent};
 pub use controls::{

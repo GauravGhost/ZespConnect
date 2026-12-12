@@ -10,6 +10,7 @@ use crate::models::{
 use crate::runtime::automation::api_server::ApiServer;
 use crate::runtime::automation::input_link::InputLinks;
 use crate::runtime::automation::ops::Sessions;
+use crate::runtime::automation::script::runs::Runs;
 use crate::runtime::automation::supervisor::Agents;
 use crate::runtime::clipboard_sync::SavedPhones;
 use crate::runtime::controller_passthrough::Passthrough;
@@ -133,6 +134,7 @@ pub struct AppState {
     automation_input: Arc<InputLinks>,
     automation_sessions: Arc<Sessions>,
     automation_api: ApiServer,
+    runs: Runs,
 }
 
 impl AppState {
@@ -141,6 +143,7 @@ impl AppState {
         let selected = load_selected(&app_data_dir);
         let clipboard_phones = SavedPhones::load(&app_data_dir);
         let controller_passthrough = Passthrough::load(&app_data_dir);
+        let runs = Runs::new(&app_data_dir);
         AppState {
             tools: RwLock::new(ToolStatus::default()),
             tool_overrides: RwLock::new(overrides),
@@ -178,6 +181,7 @@ impl AppState {
             automation_input: Arc::default(),
             automation_sessions: Arc::default(),
             automation_api: ApiServer::default(),
+            runs,
         }
     }
 
@@ -199,6 +203,11 @@ impl AppState {
     /// The local automation API server, while it is on.
     pub fn automation_api(&self) -> &ApiServer {
         &self.automation_api
+    }
+
+    /// Automation script runs: active, recently finished, and waiting to resume.
+    pub fn runs(&self) -> &Runs {
+        &self.runs
     }
 
     /// Devices whose sound plays on the computer.

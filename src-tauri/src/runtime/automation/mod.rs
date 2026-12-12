@@ -109,7 +109,8 @@ pub async fn release(app: &AppHandle, serial: &str) -> Result<()> {
     Ok(())
 }
 
-/// Stop the agents and input links of devices that disconnected.
+/// Stop the agents and input links of devices that disconnected, and resume scripts waiting for
+/// devices that connected.
 pub fn devices_changed(app: &AppHandle, devices: &[Device]) {
     let connected: Vec<&str> = devices
         .iter()
@@ -120,4 +121,5 @@ pub fn devices_changed(app: &AppHandle, devices: &[Device]) {
     state.automation().retain(&connected);
     state.automation_input().retain(&connected);
     state.automation_sessions().retain(&connected);
+    script::runs::devices_changed(app, &connected);
 }

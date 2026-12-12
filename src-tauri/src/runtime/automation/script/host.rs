@@ -3,7 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::future::Future;
-use std::time::{Instant, SystemTime, UNIX_EPOCH};
+use std::time::Instant;
 
 use serde_json::{json, Value};
 use tauri::AppHandle;
@@ -15,6 +15,7 @@ use crate::services::automation::action::ActError;
 use crate::services::automation::api::Reply;
 use crate::services::automation::script::permission::{permission_for, Permission};
 use crate::services::automation::script::rate::RateLimiter;
+use crate::util::time::unix_now_millis;
 
 const AUDIT_RESULT_CHARS: usize = 500;
 const TAP_BURST_OP: &str = "tap_burst";
@@ -139,7 +140,7 @@ impl AppScriptHost {
             Err(error) => (false, error.to_string()),
         };
         let line = json!({
-            "t": unix_millis(),
+            "t": unix_now_millis(),
             "op": op,
             "args": audit_args(op, args),
             "ok": ok,
@@ -255,12 +256,6 @@ fn watcher_name<'a>(op: &str, expected_op: &str, args: &'a Value) -> Option<&'a 
         return None;
     }
     args.get("name").and_then(Value::as_str)
-}
-
-fn unix_millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |elapsed| elapsed.as_millis() as u64)
 }
 
 fn truncate_chars(text: &str, max_chars: usize) -> String {

@@ -107,6 +107,7 @@ pub fn run() {
             tray::build(app.handle())?;
             runtime::launcher::init(app.handle());
             runtime::automation::api_server::init(app.handle());
+            runtime::automation::script::runs::init(app.handle());
 
             // Check for newer adb/scrcpy in the background; the UI polls the
             // status, so it just fills in once the request returns.
@@ -220,6 +221,15 @@ pub fn run() {
             commands::layout::release_automation,
             commands::automation::get_automation_api,
             commands::automation::set_automation_api,
+            commands::automation::list_scripts,
+            commands::automation::approve_script,
+            commands::automation::start_script_run,
+            commands::automation::stop_script_run,
+            commands::automation::stop_all_script_runs,
+            commands::automation::list_script_runs,
+            commands::automation::script_run_logs,
+            commands::automation::open_scripts_folder,
+            commands::automation::reveal_script_audit,
             commands::crashes::list_crashes,
             commands::crashes::save_bug_report,
             commands::monitor::open_performance,
