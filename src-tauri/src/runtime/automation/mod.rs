@@ -6,6 +6,7 @@ pub mod api;
 pub mod api_server;
 pub mod input_link;
 pub mod ops;
+pub mod script;
 pub mod supervisor;
 
 use std::time::Duration;
