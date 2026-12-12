@@ -10,6 +10,16 @@ pub enum Permission {
     Apps,
 }
 
+impl Permission {
+    pub fn name(self) -> &'static str {
+        match self {
+            Permission::Input => "input",
+            Permission::Observe => "observe",
+            Permission::Apps => "apps",
+        }
+    }
+}
+
 /// The permission an operation requires, or `None` when scripts may not call it at all.
 pub fn permission_for(op: &str) -> Option<Permission> {
     match op {

@@ -67,6 +67,23 @@ impl From<ActError> for Reply {
     }
 }
 
+impl ActError {
+    /// The inverse of `From<ActError> for Reply`. Kinds this build does not know are failures.
+    pub fn from_reply(error: &str, reason: String, closest: Option<String>) -> Self {
+        match error {
+            "not_found" => ActError::NotFound { reason, closest },
+            "stale_ref" => ActError::StaleRef { reason, closest },
+            "device_gone" => ActError::DeviceGone { reason },
+
+            "locked" => ActError::Locked { reason },
+            "guarded" => ActError::Guarded { reason },
+            "timeout" => ActError::Timeout { reason },
+            "invalid" => ActError::Invalid { reason },
+            _ => ActError::Failed { reason },
+        }
+    }
+}
+
 impl Reply {
     pub fn invalid(reason: impl Into<String>) -> Self {
         ActError::invalid(reason).into()
@@ -92,6 +109,51 @@ impl Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_errors_convert_back_to_typed_errors() {
+        let reason = || "Nope".to_string();
+        let closest = || Some("@e3".to_string());
+        let errors = [
+            ActError::NotFound {
+                reason: reason(),
+                closest: closest(),
+            },
+            ActError::StaleRef {
+                reason: reason(),
+                closest: closest(),
+            },
+            ActError::NotFound {
+                reason: reason(),
+                closest: None,
+            },
+            ActError::DeviceGone { reason: reason() },
+            ActError::Locked { reason: reason() },
+            ActError::Guarded { reason: reason() },
+            ActError::Timeout { reason: reason() },
+            ActError::Invalid { reason: reason() },
+            ActError::Failed { reason: reason() },
+        ];
+        for error in errors {
+            let Reply::Error {
+                error: kind,
+                reason,
+                closest,
+            } = Reply::from(error.clone())
+            else {
+                panic!("an error converts to an error reply");
+            };
+            assert_eq!(ActError::from_reply(&kind, reason, closest), error);
+        }
+    }
+
+    #[test]
+    fn an_unknown_error_kind_becomes_a_failure() {
+        assert_eq!(
+            ActError::from_reply("surprise", "Odd".into(), None),
+            ActError::failed("Odd")
+        );
+    }
 
     #[test]
     fn a_call_reads_with_or_without_device_and_args() {

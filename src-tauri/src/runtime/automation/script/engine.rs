@@ -295,6 +295,55 @@ mod tests {
         (outcome, stopped_at.elapsed())
     }
 
+    /// Its `call` waits on the stop token inside a local runtime, as an in-flight operation does.
+    struct BlockingHost(StopToken);
+
+    impl ScriptHost for BlockingHost {
+        fn call(&self, _op: &str, _args: Value) -> Result<String, ActError> {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a local runtime builds");
+            runtime.block_on(self.0.stopped());
+            Err(ActError::failed("stopped"))
+        }
+
+        fn log(&self, _line: &str) {}
+
+        fn store_get(&self, _key: &str) -> Option<Value> {
+            None
+        }
+
+        fn store_set(&self, _key: &str, _value: Value) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn stop_ends_an_in_flight_call() {
+        let stop = StopToken::default();
+        let runner = thread::spawn({
+            let stop = stop.clone();
+            move || {
+                run_script(ScriptJob {
+                    source: r#"waitFor({text: "Never"}, {timeoutMs: 10000})"#,
+                    params: json!({}),
+                    memory_bytes: MEMORY_BYTES,
+                    deadline: None,
+                    stop: stop.clone(),
+                    host: Rc::new(BlockingHost(stop)),
+                })
+            }
+        });
+        thread::sleep(STOP_AFTER);
+        let stopped_at = Instant::now();
+        stop.stop();
+        let outcome = runner.join().expect("the run thread finishes");
+
+        assert_eq!(outcome, Err(ScriptError::Stopped));
+        assert!(stopped_at.elapsed() < STOP_WITHIN);
+    }
+
     #[test]
     fn calls_ops_with_api_argument_names() {
         let host = Rc::new(FakeHost::default());

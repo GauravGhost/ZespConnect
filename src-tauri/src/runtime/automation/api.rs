@@ -49,12 +49,13 @@ pub async fn dispatch(app: &AppHandle, call: Call) -> Reply {
         Ok(serial) => serial,
         Err(error) => return ActError::from(error).into(),
     };
-    run(app, &serial, &call.op, call.args)
+    perform(app, &serial, &call.op, call.args)
         .await
         .unwrap_or_else(Reply::from)
 }
 
-async fn run(
+/// Runs one operation on a phone. Scripts call this directly, bypassing device selection.
+pub(crate) async fn perform(
     app: &AppHandle,
     serial: &str,
     op: &str,
