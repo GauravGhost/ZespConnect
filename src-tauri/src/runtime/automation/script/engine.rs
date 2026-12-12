@@ -59,8 +59,10 @@ pub fn run_script(job: ScriptJob) -> Result<(), ScriptError> {
         move || limits.reached()
     })));
     let context = Context::full(&runtime).map_err(|_| ScriptError::OutOfMemory)?;
-    context.with(|ctx| {
-        evaluate(&ctx, &job, &limits).map_err(|error| script_error(&ctx, error, &limits))
+    context.with(|ctx| match evaluate(&ctx, &job, &limits) {
+        // The script may catch the error a stop raises and finish before the next interrupt.
+        Ok(()) => limits.ending().map_or(Ok(()), Err),
+        Err(error) => Err(script_error(&ctx, error, &limits)),
     })
 }
 
@@ -74,6 +76,18 @@ struct RunLimits {
 impl RunLimits {
     fn reached(&self) -> bool {
         self.stop.is_stopped() || self.passed_deadline()
+    }
+
+    /// The error for a run that a stop or the deadline ended, told apart by checking the limits
+    /// rather than the exception they raise.
+    fn ending(&self) -> Option<ScriptError> {
+        if self.stop.is_stopped() {
+            Some(ScriptError::Stopped)
+        } else if self.passed_deadline() {
+            Some(ScriptError::TimedOut)
+        } else {
+            None
+        }
     }
 
     fn passed_deadline(&self) -> bool {
@@ -195,13 +209,9 @@ fn duration_from_ms(ms: f64) -> Duration {
     Duration::try_from_secs_f64(ms / 1000.0).unwrap_or(Duration::MAX)
 }
 
-/// Stops and deadlines are told apart by checking the limits, not by the exception they raise.
 fn script_error(ctx: &Ctx, error: rquickjs::Error, limits: &RunLimits) -> ScriptError {
-    if limits.stop.is_stopped() {
-        return ScriptError::Stopped;
-    }
-    if limits.passed_deadline() {
-        return ScriptError::TimedOut;
+    if let Some(ending) = limits.ending() {
+        return ending;
     }
     match error {
         rquickjs::Error::Allocation => ScriptError::OutOfMemory,
@@ -467,6 +477,25 @@ mod tests {
 
         assert_eq!(outcome, Err(ScriptError::Stopped));
         assert!(after_stop < STOP_WITHIN, "took {after_stop:?}");
+    }
+
+    #[test]
+    fn a_caught_stop_still_ends_as_stopped() {
+        let (outcome, _) = run_and_stop("try { sleep(60000) } catch (e) {}");
+
+        assert_eq!(outcome, Err(ScriptError::Stopped));
+    }
+
+    #[test]
+    fn a_sleep_past_the_deadline_ends_as_timed_out() {
+        let host = Rc::new(FakeHost::default());
+
+        let outcome = run_script(ScriptJob {
+            deadline: Some(Instant::now() + Duration::from_millis(100)),
+            ..job("try { sleep(60000) } catch (e) {}", &host)
+        });
+
+        assert_eq!(outcome, Err(ScriptError::TimedOut));
     }
 
     #[test]
