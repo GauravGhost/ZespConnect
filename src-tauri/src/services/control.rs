@@ -169,6 +169,15 @@ pub fn inject_text(text: &str) -> Result<Vec<u8>> {
 /// `SET_CLIPBOARD` - `[type][u64 sequence][u8 paste][u32 length][utf8 text]`. Sequence 0 asks for
 /// no acknowledgement; text over [`CLIPBOARD_MAX_BYTES`] is cut at a character boundary.
 pub fn set_clipboard(text: &str) -> Vec<u8> {
+    clipboard_message(text, false)
+}
+
+/// `SET_CLIPBOARD` with paste set: the phone pastes the text into the focused field.
+pub fn paste_text(text: &str) -> Vec<u8> {
+    clipboard_message(text, true)
+}
+
+fn clipboard_message(text: &str, paste: bool) -> Vec<u8> {
     let mut end = text.len().min(CLIPBOARD_MAX_BYTES);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -177,7 +186,7 @@ pub fn set_clipboard(text: &str) -> Vec<u8> {
     let mut message = Vec::with_capacity(14 + bytes.len());
     message.push(TYPE_SET_CLIPBOARD);
     message.extend_from_slice(&0u64.to_be_bytes());
-    message.push(0);
+    message.push(u8::from(paste));
     message.extend_from_slice(&(bytes.len() as u32).to_be_bytes());
     message.extend_from_slice(bytes);
     message

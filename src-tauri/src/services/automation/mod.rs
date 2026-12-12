@@ -1,4 +1,8 @@
 //! Pure automation logic, free of IO so it can be tested with fixtures.
 
+pub mod action;
 pub mod conflict;
 pub mod protocol;
+pub mod selector;
+pub mod tree;
+pub mod watchers;

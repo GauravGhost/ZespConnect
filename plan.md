@@ -49,9 +49,9 @@ This version replaces the first draft. It is based on research into how existing
         |                     |                         |
         v                     v                         v
   Phone agent link      Input link                Script runtime
-  (tree, events,        (scrcpy control channel:  (QuickJS on its own
-   screenshots)          reuse open session or     thread, sandboxed)
-        |                start control-only one)
+  (tree, settle,        (control-only scrcpy      (QuickJS on its own
+   screenshots)          server, video=false)      thread, sandboxed)
+        |                        |
         v                     v
   zesp-agent.jar  <--adb forward-->  scrcpy-server
   (app_process, shell uid, holds UiAutomation)
@@ -61,10 +61,10 @@ This version replaces the first draft. It is based on research into how existing
 
 | Component | Does | Does not |
 | --- | --- | --- |
-| **Phone agent** (`android/automation-agent`, Java, about 40 KB dex) | Holds UiAutomation. Serves the tree, window list, debounced change events and fast cropped/downscaled screenshots over a `localabstract` socket. Sends heartbeats. | Inject input (scrcpy already does that well, and it keeps the hidden-API surface small). Make decisions. |
-| **Input link** | Taps, swipes, multi-touch, keys, text, clipboard through the existing `ControlChannel`. Reuses the mirror's or the clipboard-sync session's scrcpy server when one is open, otherwise starts a `video=false` control-only server. | Anything about observation. |
+| **Phone agent** (`android/automation-agent`, Java, about 40 KB dex) | Holds UiAutomation. Serves the tree, window list, settle waits (it counts screen-change events) and fast cropped/downscaled screenshots over a `localabstract` socket. Sends heartbeats. | Inject input (scrcpy already does that well, and it keeps the hidden-API surface small). Make decisions. |
+| **Input link** | Taps, swipes, keys, text (pasted through the clipboard when not ASCII) through a `ControlChannel` to its own `video=false` control-only scrcpy server, started on the first action and stopped after 5 min idle. Without video, scrcpy injects raw screen coordinates, the same space as the accessibility bounds. A mirror's server expects scaled video coordinates and may target a virtual display, so it is not reused. | Anything about observation. |
 | **Device supervisor** (Rust, one per automated device) | Starts and stops both links, health checks, restart with backoff, pauses runs when the device drops and resumes them when it returns. | Script logic. |
-| **Observation core** (pure Rust, `services/automation/`) | Turns raw nodes into the compact tree, assigns refs, computes diffs, resolves selectors, re-resolves stale refs, detects settling, checks pop-up watchers. | IO. It's pure, so it's easy to test with fixtures. |
+| **Observation core** (pure Rust, `services/automation/`) | Turns raw nodes into the compact tree, assigns refs, computes diffs, resolves selectors, plans gestures, checks pop-up watchers. | IO. It's pure, so it's easy to test with fixtures. |
 | **Script runtime** | Runs JS with an interrupt deadline, memory limit and permissions. Exposes operations as blocking calls. | Direct adb or filesystem access. Everything goes through the operations. |
 | **Front ends** | MCP (rmcp, stdio mode of the app binary), local WS/HTTP API, CLI, Automation page. | Their own logic. They only adapt. |
 
@@ -73,8 +73,8 @@ This version replaces the first draft. It is based on research into how existing
 | Path | Contents |
 | --- | --- |
 | `android/automation-agent/` | Phone agent source. Built by `scripts/build-automation-agent.sh` with d8, like `build-icon-helper.sh`, into `src-tauri/resources/automation-agent.jar`. |
-| `src-tauri/src/services/automation/` | Pure logic: `tree.rs` (compact, refs, diff), `selector.rs`, `settle.rs`, `watchers.rs`, `guard.rs` (risky-action detection), `protocol.rs` (agent wire format). |
-| `src-tauri/src/runtime/automation/` | `supervisor.rs`, `agent_link.rs`, `input_link.rs`, `runs.rs` (run registry, kill switch), `script_host.rs`, `api_server.rs`, `mcp.rs`. |
+| `src-tauri/src/services/automation/` | Pure logic: `tree.rs` (compact, refs, diff), `selector.rs`, `action.rs` (actions, gestures, typed errors), `watchers.rs`, `guard.rs` (risky-action detection, Phase 3), `protocol.rs` (agent wire format), `conflict.rs`. |
+| `src-tauri/src/runtime/automation/` | `supervisor.rs`, `agent_link.rs`, `input_link.rs`, `ops.rs` (the one operation set), `runs.rs` (run registry, kill switch), `script_host.rs`, `api_server.rs`, `mcp.rs`. |
 | `src-tauri/src/commands/automation.rs` | Tauri commands for the UI. |
 | `src/features/automation/` | Automation page: scripts, run/stop, params form, live log, watchers, API/MCP settings. |
 | App data `scripts/`, `runs/` | User scripts, and per-run logs and state. |
@@ -102,7 +102,7 @@ adb shell CLASSPATH=... app_process / com.zesp.agent.Main zesp-agent-<id> <token
 
 **Wire protocol**: length-prefixed binary frames `{type, seq, payload}`. Payloads are compact JSON for tree and events, raw bytes for images. Requests:
 - `tree {budgetMs, maxNodes}`: node list with caps (2000 nodes, depth 80, time budget). Reports `truncated` and `hiddenWindow` when the system withholds a window.
-- `watch {debounceMs}` (Phase 2, with settle as its first user): pushes "changed" notifications keyed by window and node, debounced (about 5 ms quick debounce, at most one push per 250 ms, animations skipped). A structural hash suppresses no-op pushes.
+- `mark` and `settle {since, firstMs, quietMs, capMs}`: the agent counts accessibility events that mean the screen changed. Before an action Zesp Connect takes a mark, then injects input, then asks the agent to settle since that mark; the agent waits on the phone and answers once. This replaced a pushed `watch` stream: it is one round trip, input on the other socket can't race the count, and it is still a read, so it is safe to retry.
 - `screenshot {maxSide, format}`: `UiAutomation.takeScreenshot()`, scaled on the phone before sending. Region crops come with the vision tier.
 - `pixels {points|region, maxSide}` (Phase 6): tiny reads for game cues, a few hundred bytes.
 - Heartbeat from the agent every 2 s while connected; 6 s of silence means it is stuck. The cost is one frame, no adb spawn.
@@ -166,11 +166,11 @@ ok tapped @e8 "Like"
 - Every ref action re-resolves against a fresh tree. If the target is gone, it fails with the closest match instead of tapping a recycled row.
 
 ### Settling (replaces fixed sleeps)
-Two phases after an action:
+Two phases after an action, run on the phone by the agent's `settle` request:
 1. Wait up to 500 ms (3 s after an app launch) for a first change: an accessibility event, or a pixel change when the vision tier is active.
 2. Then wait for 250 ms of quiet.
 
-There's a hard cap, so an endlessly animating screen still returns (marked `unsettled`).
+There's a hard cap (3 s), so an endlessly animating screen still returns (marked `unsettled`). `wait_for` uses the same request to re-read only when the screen changes, so it never polls.
 
 ---
 
@@ -339,11 +339,11 @@ Each phase stops for review and commit (per the project's phased workflow).
 | --- | --- | --- | --- |
 | 0 | **Spike (throwaway)** - Pixel 8 done, older phone pending, spike deleted | Minimal phone agent: connect with the flag, dump the tree, take a screenshot, report timings. Run it on your phones. | Connect works on Android 13+ and one older phone. Tree read under 150 ms, screenshot under 50 ms. Otherwise rethink before building. |
 | 1 | **Phone agent + supervisor** - built | Real agent (`Compat` layer, protocol, heartbeats, idle stop), hash-named push, supervisor with restart/backoff, conflict detection with Release, fallback to `uiautomator dump`/`screencap`. Layout inspector reads through it. | Fixture and fake-agent tests. Kill/unplug chaos recovers. |
-| 2 | **Observation core + input link** | Watch events, compact tree, refs, diffs, selectors, settle, watchers. Input through reused or control-only scrcpy session. Typed errors. | Tree fixtures pass. Act-then-diff works on real apps. |
-| 3 | **Local API + MCP + CLI** | WS/HTTP with token (off by default), `--mcp` via rmcp with about 15 tools, resources and prompt, elicitation guard, CLI. | Claude Code completes a multi-step task using only refs and diffs. Schema under 2K tokens. |
+| 2 | **Observation core + input link** - built | Mark/settle on the agent, compact tree, refs, diffs, selectors, watchers, operations (`ops.rs`). Input through a control-only scrcpy server. Typed errors (`not_found`, `stale_ref`, `device_gone`, `timeout`, `invalid`, `failed`). `device_state`, `locked` and `guarded` move to Phase 3 with the guard. | Tree fixtures pass. Act-then-diff works on real apps. |
+| 3 | **Local API + MCP + CLI** | WS/HTTP with token (off by default), `--mcp` via rmcp with about 15 tools, resources and prompt, elicitation guard, `device_state` with `locked` handling, `scroll(until)`, CLI. | Claude Code completes a multi-step task using only refs and diffs. Schema under 2K tokens. |
 | 4 | **Script runtime + Automation page** | QuickJS thread per run, interrupts, memory limit, permissions, params form, live log, store, kill switch, audit log, run registry. Built-ins: auto clicker, repeat swipe. | Runaway script stops instantly. App restart resumes a resumable run. |
 | 5 | **Agent to script** | `session_to_script`, `ask/confirm/notify` routing (agent, direct LLM with the user's key, user, rule-only). | An agent records a dating-style flow, saves it, and the script runs 50 iterations with only `ask` tokens. |
-| 6 | **Vision tier** | Pixel/region reads, template matching, OS OCR, OCR selectors. Openh264 only if measurements require it. | Game cue script reacts in under 100 ms end to end. Empty-tree app is usable. |
+| 6 | **Vision tier** | Pixel/region reads, template matching, OS OCR, OCR selectors, `multi_touch` (needs per-finger pointer ids). Openh264 only if measurements require it. | Game cue script reacts in under 100 ms end to end. Empty-tree app is usable. |
 | 7 | **Triggers, recorder, sharing** | Hotkey, app opened, notification, schedule and device connected triggers (event-driven). Macro recorder on the mirror window producing selector-based JS. Zip import/export. | 8-hour soak test passes. |
 
 ---

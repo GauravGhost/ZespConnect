@@ -7,6 +7,8 @@ use crate::models::{
     Device, GameOptions, LauncherSettings, MirrorKind, MirrorProcess, MirrorSession,
     MirrorSessionSpec, ReconnectTarget, SoundRoute, ToolKind, ToolStatus,
 };
+use crate::runtime::automation::input_link::InputLinks;
+use crate::runtime::automation::ops::Sessions;
 use crate::runtime::automation::supervisor::Agents;
 use crate::runtime::clipboard_sync::SavedPhones;
 use crate::runtime::controller_passthrough::Passthrough;
@@ -127,6 +129,8 @@ pub struct AppState {
     launcher_registered: AtomicBool,
     launcher_refreshed: RwLock<HashSet<String>>,
     automation: Arc<Agents>,
+    automation_input: Arc<InputLinks>,
+    automation_sessions: Arc<Sessions>,
 }
 
 impl AppState {
@@ -169,12 +173,24 @@ impl AppState {
             launcher_registered: AtomicBool::new(false),
             launcher_refreshed: RwLock::new(HashSet::new()),
             automation: Arc::default(),
+            automation_input: Arc::default(),
+            automation_sessions: Arc::default(),
         }
     }
 
     /// Phone agents for automation, one per device while in use.
     pub fn automation(&self) -> Arc<Agents> {
         Arc::clone(&self.automation)
+    }
+
+    /// Control-only scrcpy servers that inject automation input.
+    pub fn automation_input(&self) -> Arc<InputLinks> {
+        Arc::clone(&self.automation_input)
+    }
+
+    /// Per-device automation state: the last screen an operation returned, and watchers.
+    pub fn automation_sessions(&self) -> Arc<Sessions> {
+        Arc::clone(&self.automation_sessions)
     }
 
     /// Devices whose sound plays on the computer.

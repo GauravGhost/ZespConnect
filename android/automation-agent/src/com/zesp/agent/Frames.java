@@ -19,6 +19,8 @@ final class Frames {
     static final byte TREE = 16;
     static final byte SCREENSHOT = 17;
     static final byte BYE = 18;
+    static final byte MARK = 19;
+    static final byte SETTLE = 20;
 
     private static final int MAX_REQUEST = 1 << 20;
     private static final byte[] EMPTY = new byte[0];

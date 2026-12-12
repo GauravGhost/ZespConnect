@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 use crate::error::{AppError, Result};
 
 /// Bumped with any change to the frames or payloads below; the agent refuses other versions.
-pub const VERSION: u32 = 1;
+pub const VERSION: u32 = 2;
 pub const AGENT_CLASS: &str = "com.zesp.agent.Main";
 /// Larger than any full-resolution PNG screenshot.
 const MAX_PAYLOAD: usize = 64 << 20;
@@ -24,6 +24,8 @@ pub enum Kind {
     Tree = 16,
     Screenshot = 17,
     Bye = 18,
+    Mark = 19,
+    Settle = 20,
 }
 
 impl TryFrom<u8> for Kind {
@@ -39,6 +41,8 @@ impl TryFrom<u8> for Kind {
             16 => Kind::Tree,
             17 => Kind::Screenshot,
             18 => Kind::Bye,
+            19 => Kind::Mark,
+            20 => Kind::Settle,
             other => return Err(AppError::Parse(format!("unknown agent frame kind {other}"))),
         })
     }
@@ -145,12 +149,45 @@ pub struct ScreenshotOptions {
     pub max_side: u32,
 }
 
+/// Waits on the phone for the screen to change after the mark `since`, then to go quiet.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SettleOptions {
+    pub since: u64,
+    /// How long to wait for a first change.
+    pub first_ms: u32,
+    /// How long without a change counts as settled.
+    pub quiet_ms: u32,
+    /// The longest the whole wait may take.
+    pub cap_ms: u32,
+}
+
+/// The agent's count of screen-change events, taken before an action.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Mark {
+    pub seq: u64,
+    /// Time since the last change.
+    pub idle_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+pub struct Settled {
+    pub seq: u64,
+    /// The screen changed after the mark.
+    pub changed: bool,
+    /// It went quiet before the cap (always true when nothing changed).
+    pub settled: bool,
+}
+
 /// Everything the agent serves is a read; input goes through scrcpy. So any request can be
 /// retried safely after the link drops.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
     Tree(TreeOptions),
     Screenshot(ScreenshotOptions),
+    Mark,
+    Settle(SettleOptions),
 }
 
 impl Request {
@@ -158,6 +195,8 @@ impl Request {
         match self {
             Request::Tree(options) => Frame::json(Kind::Tree, seq, options),
             Request::Screenshot(options) => Frame::json(Kind::Screenshot, seq, options),
+            Request::Mark => Frame::new(Kind::Mark, seq, Vec::new()),
+            Request::Settle(options) => Frame::json(Kind::Settle, seq, options),
         }
     }
 }
@@ -284,6 +323,28 @@ mod tests {
         assert_eq!(reply_payload(error).unwrap_err().to_string(), "no screen");
 
         assert!(reply_payload(Frame::new(Kind::Hello, 3, vec![])).is_err());
+    }
+
+    #[test]
+    fn encodes_settle_and_parses_its_reply() {
+        let frame = Request::Settle(SettleOptions {
+            since: 4,
+            first_ms: 500,
+            quiet_ms: 250,
+            cap_ms: 3000,
+        })
+        .frame(2);
+        assert_eq!(frame.kind, Kind::Settle);
+        assert_eq!(
+            String::from_utf8(frame.payload).unwrap(),
+            r#"{"since":4,"firstMs":500,"quietMs":250,"capMs":3000}"#
+        );
+        let settled: Settled =
+            serde_json::from_str(r#"{"seq":9,"changed":true,"settled":false}"#).unwrap();
+        assert!(settled.changed && !settled.settled);
+        assert!(Request::Mark.frame(1).payload.is_empty());
+        let mark: Mark = serde_json::from_str(r#"{"seq":9,"idleMs":40}"#).unwrap();
+        assert_eq!(mark.idle_ms, 40);
     }
 
     #[test]

@@ -104,7 +104,7 @@ impl ControlChannel {
     }
 }
 
-fn spawn_control(mut stream: TcpStream) -> ControlChannel {
+pub fn spawn_control(mut stream: TcpStream) -> ControlChannel {
     let (sender, mut receiver) = mpsc::unbounded_channel::<Vec<u8>>();
     tauri::async_runtime::spawn(async move {
         while let Some(message) = receiver.recv().await {

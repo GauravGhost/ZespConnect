@@ -16,18 +16,21 @@ import java.io.IOException;
 
 /**
  * The phone agent: run as the shell user through `app_process`, it holds the device's one
- * UiAutomation connection and answers tree and screenshot requests from Zesp Connect over a local
- * socket that adb reverses to the computer. It exits as soon as that socket closes.
+ * UiAutomation connection and answers tree, screenshot and settle requests from Zesp Connect over a
+ * local socket that adb reverses to the computer. It exits as soon as that socket closes.
  * Usage: Main <socket name> <token> <protocol version>
  */
 public final class Main {
-    private static final int PROTOCOL_VERSION = 1;
+    private static final int PROTOCOL_VERSION = 2;
     private static final long HEARTBEAT_MS = 2000;
 
     private static final int DEFAULT_MAX_NODES = 2000;
     private static final int DEFAULT_MAX_DEPTH = 80;
     private static final int DEFAULT_BUDGET_MS = 1500;
     private static final int DEFAULT_JPEG_QUALITY = 80;
+    private static final int DEFAULT_FIRST_MS = 500;
+    private static final int DEFAULT_QUIET_MS = 250;
+    private static final int DEFAULT_CAP_MS = 3000;
 
     private Main() {
     }
@@ -53,8 +56,10 @@ public final class Main {
         UiAutomation automation = null;
         try {
             automation = start(frames, args[1], parseVersion(args[2]));
-            serve(automation, frames);
-        } catch (IOException ignored) {
+            Events events = new Events();
+            automation.setOnAccessibilityEventListener(events);
+            serve(automation, events, frames);
+        } catch (IOException | InterruptedException ignored) {
             // Zesp Connect closed the link or refused the handshake.
         } finally {
             if (automation != null) {
@@ -86,7 +91,8 @@ public final class Main {
         return automation;
     }
 
-    private static void serve(UiAutomation automation, Frames frames) throws IOException {
+    private static void serve(UiAutomation automation, Events events, Frames frames)
+            throws IOException, InterruptedException {
         TreeWriter tree = new TreeWriter(automation);
         while (true) {
             Frames.Frame request = frames.read();
@@ -101,6 +107,16 @@ public final class Main {
                                 options.optInt("maxNodes", DEFAULT_MAX_NODES),
                                 options.optInt("maxDepth", DEFAULT_MAX_DEPTH),
                                 options.optInt("budgetMs", DEFAULT_BUDGET_MS)));
+                        break;
+                    case Frames.MARK:
+                        frames.write(Frames.RESULT, request.seq, events.mark());
+                        break;
+                    case Frames.SETTLE:
+                        frames.write(Frames.RESULT, request.seq, events.settle(
+                                options.optLong("since", 0),
+                                options.optInt("firstMs", DEFAULT_FIRST_MS),
+                                options.optInt("quietMs", DEFAULT_QUIET_MS),
+                                options.optInt("capMs", DEFAULT_CAP_MS)));
                         break;
                     case Frames.SCREENSHOT:
                         frames.write(Frames.IMAGE, request.seq, screenshot(automation, options));

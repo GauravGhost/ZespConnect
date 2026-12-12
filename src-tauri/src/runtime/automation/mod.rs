@@ -1,6 +1,9 @@
-//! Phone automation: the phone agent and the supervisor that keeps it running while in use.
+//! Phone automation: the phone agent and the supervisor that keeps it running while in use, the
+//! input link, and the operations front ends share.
 
 pub mod agent_link;
+pub mod input_link;
+pub mod ops;
 pub mod supervisor;
 
 use std::time::Duration;
@@ -11,7 +14,9 @@ use crate::error::{AppError, Result};
 use crate::models::Device;
 use crate::runtime::automation::agent_link::AdbLauncher;
 use crate::services::adb;
-use crate::services::automation::protocol::{Request, ScreenshotOptions, Tree, TreeOptions};
+use crate::services::automation::protocol::{
+    Mark, Request, ScreenshotOptions, SettleOptions, Settled, Tree, TreeOptions,
+};
 use crate::state::AppState;
 
 /// How long a freed connection may take to show up as free after its holders are ended.
@@ -43,6 +48,18 @@ pub async fn screenshot(app: &AppHandle, serial: &str) -> Result<Vec<u8>> {
         Request::Screenshot(ScreenshotOptions { max_side: 0 }),
     )
     .await
+}
+
+/// The agent's count of screen changes, to settle from after an action.
+pub async fn mark(app: &AppHandle, serial: &str) -> Result<Mark> {
+    let payload = request(app, serial, Request::Mark).await?;
+    Ok(serde_json::from_slice(&payload)?)
+}
+
+/// Wait on the phone for the screen to change after `options.since` and then go quiet.
+pub async fn settle(app: &AppHandle, serial: &str, options: SettleOptions) -> Result<Settled> {
+    let payload = request(app, serial, Request::Settle(options)).await?;
+    Ok(serde_json::from_slice(&payload)?)
 }
 
 /// End the shell processes holding the device's UiAutomation connection, at the user's request:
@@ -78,12 +95,15 @@ pub async fn release(app: &AppHandle, serial: &str) -> Result<()> {
     Ok(())
 }
 
-/// Stop the agents of devices that disconnected.
+/// Stop the agents and input links of devices that disconnected.
 pub fn devices_changed(app: &AppHandle, devices: &[Device]) {
     let connected: Vec<&str> = devices
         .iter()
         .filter(|device| device.connected)
         .map(|device| device.serial.as_str())
         .collect();
-    app.state::<AppState>().automation().retain(&connected);
+    let state = app.state::<AppState>();
+    state.automation().retain(&connected);
+    state.automation_input().retain(&connected);
+    state.automation_sessions().retain(&connected);
 }

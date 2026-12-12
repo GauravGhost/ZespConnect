@@ -226,6 +226,19 @@ pub fn clipboard_args(scid: &str) -> Vec<String> {
     ]
 }
 
+/// Control-only server for automation input. Without video it injects raw screen coordinates.
+pub fn control_args(scid: &str) -> Vec<String> {
+    vec![
+        format!("scid={scid}"),
+        "video=false".to_string(),
+        "audio=false".to_string(),
+        "clipboard_autosync=false".to_string(),
+        "send_device_meta=false".to_string(),
+        "send_dummy_byte=false".to_string(),
+        "cleanup=false".to_string(),
+    ]
+}
+
 pub const PCM_RATE: u32 = 48_000;
 pub const PCM_CHANNELS: u16 = 2;
 pub const RAW_CODEC_ID: u32 = 0x0072_6177;
