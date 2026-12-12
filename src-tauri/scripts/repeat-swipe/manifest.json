@@ -6,10 +6,45 @@
   "permissions": ["input"],
   "resumable": true,
   "params": [
-    { "key": "from", "label": "Swipe from", "type": "point", "default": [540, 1600], "min": null, "max": null },
-    { "key": "to", "label": "Swipe to", "type": "point", "default": [540, 600], "min": null, "max": null },
-    { "key": "durationMs", "label": "Swipe duration (ms)", "type": "number", "default": 300, "min": 50, "max": 5000 },
-    { "key": "pauseMs", "label": "Pause between swipes (ms)", "type": "number", "default": 1000, "min": 0, "max": null },
-    { "key": "count", "label": "Number of swipes (0 = until stopped)", "type": "number", "default": 0, "min": 0, "max": null }
+    {
+      "key": "from",
+      "label": "Swipe from",
+      "type": "point",
+      "default": [540, 1600],
+      "min": null,
+      "max": null
+    },
+    {
+      "key": "to",
+      "label": "Swipe to",
+      "type": "point",
+      "default": [540, 600],
+      "min": null,
+      "max": null
+    },
+    {
+      "key": "durationMs",
+      "label": "Swipe duration (ms)",
+      "type": "number",
+      "default": 300,
+      "min": 50,
+      "max": 5000
+    },
+    {
+      "key": "pauseMs",
+      "label": "Pause between swipes (ms)",
+      "type": "number",
+      "default": 1000,
+      "min": 0,
+      "max": null
+    },
+    {
+      "key": "count",
+      "label": "Number of swipes (0 = until stopped)",
+      "type": "number",
+      "default": 0,
+      "min": 0,
+      "max": null
+    }
   ]
 }

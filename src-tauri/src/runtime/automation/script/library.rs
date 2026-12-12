@@ -431,17 +431,7 @@ mod tests {
         ];
 
         for (name, given, expected) in cases {
-            let package = library.load(name).unwrap();
-            let host = Rc::new(FakeHost::default());
-            run_script(ScriptJob {
-                source: &package.source,
-                params: resolve_params(&package.manifest.params, &given).unwrap(),
-                memory_bytes: PHONE_MEMORY_BYTES,
-                deadline: None,
-                stop: StopToken::default(),
-                host: host.clone(),
-            })
-            .unwrap();
+            let host = run_builtin(&library, name, given, FakeHost::default());
 
             let calls: Vec<(String, Value)> = host.calls.borrow().clone();
             let expected: Vec<(String, Value)> = expected
@@ -451,5 +441,68 @@ mod tests {
             assert_eq!(calls, expected, "{name}");
             assert_eq!(host.store.borrow().get("done"), Some(&json!(0)), "{name}");
         }
+    }
+
+    #[test]
+    fn auto_clicker_resumes_from_the_stored_count() {
+        let host = FakeHost::default();
+        host.store.borrow_mut().insert("done".into(), json!(7));
+
+        let host = run_builtin(
+            &Library::new(&temp_app_data()),
+            "auto-clicker",
+            json!({ "intervalMs": 20, "count": 10 }),
+            host,
+        );
+
+        assert_eq!(burst_counts(&host), [3]);
+    }
+
+    #[test]
+    fn auto_clicker_splits_a_large_count_into_bursts() {
+        let host = run_builtin(
+            &Library::new(&temp_app_data()),
+            "auto-clicker",
+            json!({ "intervalMs": 20, "count": 120 }),
+            FakeHost::default(),
+        );
+
+        assert_eq!(burst_counts(&host), [50, 50, 20]);
+    }
+
+    #[test]
+    fn auto_clicker_keeps_slow_bursts_short() {
+        let host = run_builtin(
+            &Library::new(&temp_app_data()),
+            "auto-clicker",
+            json!({ "intervalMs": 10000, "count": 3 }),
+            FakeHost::default(),
+        );
+
+        assert_eq!(burst_counts(&host), [1, 1, 1]);
+    }
+
+    fn run_builtin(library: &Library, name: &str, given: Value, host: FakeHost) -> Rc<FakeHost> {
+        let package = library.load(name).unwrap();
+        let host = Rc::new(host);
+        run_script(ScriptJob {
+            source: &package.source,
+            params: resolve_params(&package.manifest.params, &given).unwrap(),
+            memory_bytes: PHONE_MEMORY_BYTES,
+            deadline: None,
+            stop: StopToken::default(),
+            host: host.clone(),
+        })
+        .unwrap();
+        host
+    }
+
+    fn burst_counts(host: &FakeHost) -> Vec<u64> {
+        host.calls
+            .borrow()
+            .iter()
+            .filter(|(op, _)| op == "tap_burst")
+            .map(|(_, args)| args["count"].as_u64().unwrap())
+            .collect()
     }
 }
