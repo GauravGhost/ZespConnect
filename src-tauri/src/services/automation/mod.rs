@@ -5,6 +5,7 @@ pub mod api;
 pub mod conflict;
 pub mod guard;
 pub mod protocol;
+pub mod script;
 pub mod selector;
 pub mod tree;
 pub mod watchers;
