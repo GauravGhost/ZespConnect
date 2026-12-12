@@ -23,6 +23,8 @@ const TYPE_OP: &str = "type";
 const WATCH_OP: &str = "watch";
 const UNWATCH_OP: &str = "unwatch";
 const STOPPED_REASON: &str = "stopped";
+/// Watchers are shared per phone with API clients; this prefix keeps a script's apart.
+const SCRIPT_WATCHER_PREFIX: &str = "script:";
 
 pub trait ScriptHost {
     /// Runs an automation operation by its API name, with the API's arguments.
@@ -85,8 +87,8 @@ impl AppScriptHost {
         self.last_error.borrow().clone()
     }
 
-    /// Names of the watchers this script added and has not removed. The run's owner removes
-    /// them when the run ends.
+    /// Session names of the watchers this script added and has not removed. The run's owner
+    /// removes them when the run ends.
     pub fn registered_watchers(&self) -> Vec<String> {
         self.watchers.borrow().names()
     }
@@ -107,7 +109,7 @@ impl AppScriptHost {
         }
         let reply = until_stopped(
             &self.stop,
-            perform(&self.app, &self.serial, op, args.clone()),
+            perform(&self.app, &self.serial, op, session_args(op, &args)),
         )?;
         match reply {
             Reply::Text { text } => {
@@ -246,9 +248,33 @@ impl WatcherNames {
         }
     }
 
+    /// The names as the phone's session knows them.
     fn names(&self) -> Vec<String> {
-        self.0.iter().cloned().collect()
+        self.0
+            .iter()
+            .map(|name| session_watcher_name(name))
+            .collect()
     }
+}
+
+/// The name a script's watcher has in the phone's session, apart from API clients' watchers.
+pub fn session_watcher_name(name: &str) -> String {
+    format!("{SCRIPT_WATCHER_PREFIX}{name}")
+}
+
+/// The args sent to the operation: a watcher name becomes its session name.
+fn session_args(op: &str, args: &Value) -> Value {
+    let mut sent = args.clone();
+    if op != WATCH_OP && op != UNWATCH_OP {
+        return sent;
+    }
+    if let Some(fields) = sent.as_object_mut() {
+        if let Some(name) = fields.get("name").and_then(Value::as_str) {
+            let session_name = session_watcher_name(name);
+            fields.insert("name".into(), Value::String(session_name));
+        }
+    }
+    sent
 }
 
 fn watcher_name<'a>(op: &str, expected_op: &str, args: &'a Value) -> Option<&'a str> {
@@ -298,6 +324,23 @@ mod tests {
     }
 
     #[test]
+    fn watcher_names_are_kept_apart_from_api_clients() {
+        let watch = json!({"name": "popup", "when": {"text": "OK"}});
+        assert_eq!(
+            session_args("watch", &watch),
+            json!({"name": "script:popup", "when": {"text": "OK"}})
+        );
+        assert_eq!(
+            session_args("unwatch", &json!({"name": "popup"})),
+            json!({"name": "script:popup"})
+        );
+        assert_eq!(
+            session_args("tap", &json!({"name": "popup"})),
+            json!({"name": "popup"})
+        );
+    }
+
+    #[test]
     fn a_script_removes_only_watchers_it_added() {
         let mut watchers = WatcherNames::default();
         let unwatch = json!({"name": "popup"});
@@ -308,7 +351,7 @@ mod tests {
         );
 
         watchers.record("watch", &json!({"name": "popup"}));
-        assert_eq!(watchers.names(), vec!["popup".to_string()]);
+        assert_eq!(watchers.names(), vec!["script:popup".to_string()]);
         assert!(watchers.check("unwatch", &unwatch).is_ok());
 
         watchers.record("unwatch", &unwatch);
@@ -348,14 +391,15 @@ pub(crate) mod fake {
     use super::ScriptHost;
     use crate::services::automation::action::ActError;
 
-    /// Records every call and log, replies from a queue (defaulting to "ok"), and keeps the
-    /// store in memory.
+    /// Records every call and log, replies from a queue (defaulting to "ok"), keeps the last
+    /// error like [`super::AppScriptHost`], and keeps the store in memory.
     #[derive(Default)]
     pub(crate) struct FakeHost {
         pub(crate) calls: RefCell<Vec<(String, Value)>>,
         pub(crate) replies: RefCell<VecDeque<Result<String, ActError>>>,
         pub(crate) logs: RefCell<Vec<String>>,
         pub(crate) store: RefCell<HashMap<String, Value>>,
+        pub(crate) last_error: RefCell<Option<ActError>>,
     }
 
     impl FakeHost {
@@ -369,10 +413,13 @@ pub(crate) mod fake {
     impl ScriptHost for FakeHost {
         fn call(&self, op: &str, args: Value) -> Result<String, ActError> {
             self.calls.borrow_mut().push((op.to_string(), args));
-            self.replies
+            let reply = self
+                .replies
                 .borrow_mut()
                 .pop_front()
-                .unwrap_or_else(|| Ok("ok".into()))
+                .unwrap_or_else(|| Ok("ok".into()));
+            *self.last_error.borrow_mut() = reply.as_ref().err().cloned();
+            reply
         }
 
         fn log(&self, line: &str) {
